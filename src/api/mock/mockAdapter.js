@@ -802,3 +802,14 @@ export const mockGrocery = {
     return { grocery_item: item };
   },
 };
+
+export const mockRecipes = {
+  getRecipes: async () => [],
+  getRecipe: async (id) => null,
+  getPantryRecommendations: async () => ({ recipes: [] }),
+  getLabRecommendations: async () => ({ has_lab_data: false, recipes: [] }),
+  prepareRecipe: async (id) => ({ message: "Prepared" }),
+  addMissingRecipeToGrocery: async (id) => ({ items: [] }),
+  toggleRecipeFavorite: async (id) => ({ is_favorite: true }),
+  generateGroceryFromMealPlan: async () => ({ items: [] }),
+};

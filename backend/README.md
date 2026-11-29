@@ -305,6 +305,17 @@ NutriLens integrates `Flask-Limiter` to protect both backend resources and third
 - `POST /api/v1/grocery/<id>/purchase` (Atomic synchronization)
 - `POST /api/v1/grocery/<id>/unpurchase`
 - `PATCH /api/v1/grocery/<id>/purchase-correction`
+- `POST /api/v1/grocery/from-meal-plan` (Smart grocery generation from Phase 5 meal plan)
+- `GET /api/v1/recipes` (General recipe discovery with filters)
+- `GET /api/v1/recipes/<id>` (Recipe details with pantry match)
+- `GET /api/v1/recipes/recommended/pantry` (Section A: Pantry recommendations)
+- `GET /api/v1/recipes/recommended/lab` (Section B: Lab report clinical recommendations)
+- `GET /api/v1/recipes/<id>/availability` (Ingredient availability breakdown)
+- `POST /api/v1/recipes/<id>/prepare` (Cooking & pantry inventory deduction)
+- `POST /api/v1/recipes/<id>/add-missing-to-grocery` (Batch add missing recipe ingredients)
+- `POST /api/v1/recipes/<id>/favorite` (Toggle recipe favorite)
+- `GET /api/v1/recipes/favorites` (User favorite recipes)
+- `GET /api/v1/recipes/history` (Recipe preparation history)
 
 ---
 

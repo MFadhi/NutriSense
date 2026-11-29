@@ -16,6 +16,7 @@ import { useApp } from "../context/AppContext";
 import { Badge, Card, EmptyState, Modal, PageHeader, ProgressBar } from "../components/ui";
 import { RECIPES } from "../data/recipes";
 import { CATEGORY_META, PANTRY_CATEGORIES } from "../data/pantry";
+import { generateGroceryFromMealPlan } from "../api/recipes";
 
 const UNITS = ["pcs", "g", "kg", "ml", "L", "pack", "bunch", "jar"];
 
@@ -31,6 +32,8 @@ export default function ShoppingList() {
     purchaseGroceryItemAndSync,
     unpurchaseGroceryItem,
     correctGroceryPurchase,
+    loadGrocery,
+    auth,
     toast,
   } = useApp();
 
@@ -86,6 +89,20 @@ export default function ShoppingList() {
     addMissingToShopping(unique, "Recipe Recommendations");
   };
 
+  const handleGenerateFromMealPlan = async () => {
+    if (!auth?.isAuthenticated) {
+      toast("Please sign in to generate grocery lists from saved meal plans.");
+      return;
+    }
+    try {
+      const res = await generateGroceryFromMealPlan();
+      if (loadGrocery) await loadGrocery();
+      toast(res.message || "Generated missing grocery items from your meal plan!");
+    } catch (err) {
+      toast(err.message || "No active meal plan found. Create one in Meal Planner first.");
+    }
+  };
+
   // Open the purchase confirmation modal
   const openPurchaseModal = (item) => {
     setPurchaseItem(item);
@@ -134,6 +151,9 @@ export default function ShoppingList() {
         title="Smart Shopping List"
         subtitle="Missing meal & recipe ingredients land here. Marking items as bought automatically synchronizes to your kitchen pantry inventory."
       >
+        <button className="btn btn-outline btn-sm" onClick={handleGenerateFromMealPlan}>
+          <Calendar size={14} /> Pull from meal plan
+        </button>
         <button className="btn btn-outline btn-sm" onClick={regenerate}>
           <RefreshCw size={14} /> Pull from recipes
         </button>

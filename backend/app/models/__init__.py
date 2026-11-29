@@ -7,6 +7,7 @@ from .lab import LabConsent, LabReport, LabResult
 from .weather import WeatherCache
 from .meal_plan import MealPlanPreference, MealPlan
 from .pantry_grocery import PantryItem, GroceryItem, PurchaseTransaction
+from .recipe import Recipe, RecipeIngredient, FavoriteRecipe, RecipeHistory
 
 __all__ = [
     "User",
@@ -27,4 +28,8 @@ __all__ = [
     "PantryItem",
     "GroceryItem",
     "PurchaseTransaction",
+    "Recipe",
+    "RecipeIngredient",
+    "FavoriteRecipe",
+    "RecipeHistory",
 ]
