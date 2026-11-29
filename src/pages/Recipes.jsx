@@ -225,17 +225,9 @@ export default function Recipes() {
 
               return (
                 <Card key={r.id} hover className="flex flex-col overflow-hidden">
-                  <div className="relative h-44 w-full">
-                    <img
-                      src={r.image || r.image_url}
-                      alt={r.name}
-                      loading="lazy"
-                      className="absolute inset-0 h-full w-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-ink/60 via-transparent to-transparent" />
-
+                  <div className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-2 border-b border-line bg-leaf-50 px-4 py-3">
                     {/* Ready or Match Badge */}
-                    <span className="absolute top-3 left-3">
+                    <span className="justify-self-start">
                       {isReady ? (
                         <span className="flex items-center gap-1 rounded-full bg-leaf-500 px-2.5 py-1 text-[11px] font-extrabold text-white shadow-md">
                           <CheckCircle2 size={12} /> Ready to Cook
@@ -245,7 +237,7 @@ export default function Recipes() {
                           Almost Ready ({Math.round(r.match_percentage)}%)
                         </span>
                       ) : (
-                        <span className="rounded-full bg-ink/60 px-2.5 py-1 text-[11px] font-extrabold text-white backdrop-blur">
+                        <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-extrabold text-leaf-800">
                           {Math.round(r.match_percentage)}% Match
                         </span>
                       )}
@@ -257,15 +249,15 @@ export default function Recipes() {
                         e.stopPropagation();
                         handleFavoriteToggle(r.id, r.is_favorite);
                       }}
-                      className={`absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full backdrop-blur transition-all ${
-                        r.is_favorite ? "bg-red-500 text-white" : "bg-ink/40 text-white hover:bg-ink/60"
+                      className={`col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-full transition-colors ${
+                        r.is_favorite ? "bg-red-500 text-white" : "bg-white text-mist hover:bg-leaf-100 hover:text-leaf-700"
                       }`}
                       title={r.is_favorite ? "Remove favorite" : "Save as favorite"}
                     >
                       <Heart size={15} className={r.is_favorite ? "fill-white" : ""} />
                     </button>
 
-                    <span className="absolute bottom-3 left-3 flex items-center gap-1.5 text-[11px] font-bold text-white">
+                    <span className="col-start-1 row-start-2 col-span-2 flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-mist">
                       <Clock size={11} /> {r.time} min · <Zap size={11} /> {r.protein} g protein · <Flame size={11} /> {r.calories} kcal
                     </span>
                   </div>
@@ -396,17 +388,9 @@ export default function Recipes() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {labData.recipes.map((r) => (
               <Card key={r.id} hover className="flex flex-col overflow-hidden bg-white">
-                <div className="relative h-44 w-full">
-                  <img
-                    src={r.image || r.image_url}
-                    alt={r.name}
-                    loading="lazy"
-                    className="absolute inset-0 h-full w-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-ink/65 via-transparent to-transparent" />
-
+                <div className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-2 border-b border-line bg-leaf-50 px-4 py-3">
                   {/* Lab Insight Tag Badge */}
-                  <span className="absolute top-3 left-3">
+                  <span className="justify-self-start">
                     <span className="flex items-center gap-1 rounded-full bg-leaf-600 px-2.5 py-1 text-[10px] font-extrabold text-white shadow-md">
                       <Sparkles size={11} /> Clinical Match
                     </span>
@@ -418,15 +402,15 @@ export default function Recipes() {
                       e.stopPropagation();
                       handleFavoriteToggle(r.id, r.is_favorite);
                     }}
-                    className={`absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full backdrop-blur transition-all ${
-                      r.is_favorite ? "bg-red-500 text-white" : "bg-ink/40 text-white hover:bg-ink/60"
+                    className={`col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-full transition-colors ${
+                      r.is_favorite ? "bg-red-500 text-white" : "bg-white text-mist hover:bg-leaf-100 hover:text-leaf-700"
                     }`}
                     title={r.is_favorite ? "Remove favorite" : "Save as favorite"}
                   >
                     <Heart size={15} className={r.is_favorite ? "fill-white" : ""} />
                   </button>
 
-                  <span className="absolute bottom-3 left-3 flex items-center gap-1.5 text-[11px] font-bold text-white">
+                  <span className="col-start-1 row-start-2 col-span-2 flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-mist">
                     <Clock size={11} /> {r.time} min · <Zap size={11} /> {r.protein} g protein · <Flame size={11} /> {r.calories} kcal
                   </span>
                 </div>
@@ -567,30 +551,22 @@ export default function Recipes() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {discoveredRecipes.map((r) => (
               <Card key={r.id} hover className="flex flex-col overflow-hidden">
-                <div className="relative h-44 w-full">
-                  <img
-                    src={r.image || r.image_url}
-                    alt={r.name}
-                    loading="lazy"
-                    className="absolute inset-0 h-full w-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-ink/60 via-transparent to-transparent" />
-
+                <div className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-2 border-b border-line bg-leaf-50 px-4 py-3">
                   {/* Favorite button */}
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       handleFavoriteToggle(r.id, r.is_favorite);
                     }}
-                    className={`absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full backdrop-blur transition-all ${
-                      r.is_favorite ? "bg-red-500 text-white" : "bg-ink/40 text-white hover:bg-ink/60"
+                    className={`col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-full transition-colors ${
+                      r.is_favorite ? "bg-red-500 text-white" : "bg-white text-mist hover:bg-leaf-100 hover:text-leaf-700"
                     }`}
                     title={r.is_favorite ? "Remove favorite" : "Save as favorite"}
                   >
                     <Heart size={15} className={r.is_favorite ? "fill-white" : ""} />
                   </button>
 
-                  <span className="absolute bottom-3 left-3 flex items-center gap-1.5 text-[11px] font-bold text-white">
+                  <span className="col-start-1 row-start-1 flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-mist">
                     <Clock size={11} /> {r.time} min · <Zap size={11} /> {r.protein} g protein · <Flame size={11} /> {r.calories} kcal
                   </span>
                 </div>

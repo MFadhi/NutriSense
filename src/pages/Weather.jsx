@@ -1,10 +1,7 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CloudSun,
-  CloudRain,
-  Sun,
   Droplets,
-  Wind,
   MapPin,
   Thermometer,
   Sparkles,
@@ -13,7 +10,7 @@ import {
   Info,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { Badge, Card, PageHeader, ProgressBar, Ring, SectionTitle } from "../components/ui";
+import { Badge, Card, PageHeader, Ring, SectionTitle } from "../components/ui";
 import { getWeatherRecommendations } from "../api/weather";
 
 const POPULAR_CITIES = [
@@ -27,60 +24,71 @@ const POPULAR_CITIES = [
 ];
 
 export default function Weather() {
-  const { water, targets, addWater, toast } = useApp();
+  const { water, targets, addWater, sessionRestored } = useApp();
 
-  const [city, setCity] = useState("Pune");
-  const [coords, setCoords] = useState({ lat: 18.5204, lon: 73.8567 });
+  const [selectedLocation, setSelectedLocation] = useState(null);
   const [weatherData, setWeatherData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const requestId = useRef(0);
+  const city = selectedLocation?.name;
 
-  const fetchWeather = async (lat, lon, cityName) => {
+  const fetchWeather = useCallback(async (location) => {
+    const id = ++requestId.current;
+    setSelectedLocation(location);
+    setWeatherData(null);
     setLoading(true);
     setError(null);
     try {
-      const data = await getWeatherRecommendations(lat, lon, cityName);
+      const data = await getWeatherRecommendations(location.lat, location.lon, location.name);
+      if (id !== requestId.current) return;
+      if (data.weather?.is_fallback || !Number.isFinite(data.weather?.temperature)) {
+        throw new Error("Current conditions are unavailable for this location.");
+      }
       setWeatherData(data);
     } catch (err) {
-      setError(err?.message || "Failed to load live weather.");
+      if (id === requestId.current) setError(err?.message || "Failed to load live weather.");
     } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    // Try browser geolocation on initial mount
-    if ("geolocation" in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lon = pos.coords.longitude;
-          setCoords({ lat, lon });
-          setCity("Local Device");
-          fetchWeather(lat, lon, "Local Device");
-        },
-        () => {
-          // Denied or timed out -> use default Pune
-          fetchWeather(coords.lat, coords.lon, city);
-        },
-        { timeout: 5000 }
-      );
-    } else {
-      fetchWeather(coords.lat, coords.lon, city);
+      if (id === requestId.current) setLoading(false);
     }
   }, []);
 
-  const handleSelectCity = (c) => {
-    setCity(c.name);
-    setCoords({ lat: c.lat, lon: c.lon });
-    fetchWeather(c.lat, c.lon, c.name);
-  };
+  const useCurrentLocation = useCallback(() => {
+    const id = ++requestId.current;
+    setSelectedLocation(null);
+    setWeatherData(null);
+    setLoading(true);
+    setError(null);
+    const locationUnavailable = () => {
+      if (id !== requestId.current) return;
+      setError("Allow location access or choose a city to see climate-based recommendations.");
+      setLoading(false);
+    };
+    if (!navigator.geolocation) {
+      locationUnavailable();
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (id !== requestId.current) return;
+        fetchWeather({ name: "Current location", lat: coords.latitude, lon: coords.longitude });
+      },
+      locationUnavailable,
+      { timeout: 10000, maximumAge: 60000 },
+    );
+  }, [fetchWeather]);
+
+  useEffect(() => {
+    if (!sessionRestored) return;
+    useCurrentLocation();
+    return () => { requestId.current += 1; };
+  }, [sessionRestored, useCurrentLocation]);
 
   const currentW = weatherData?.weather;
   const hydration = weatherData?.hydration;
   const foodSuggestions = weatherData?.food_suggestions || [];
 
-  const baselineWater = targets?.water || hydration?.baseline_water_ml || 2500;
+  const baselineWater = hydration?.baseline_water_ml || targets?.water || 2500;
   const adjustment = hydration?.weather_adjustment_ml || 0;
   const adjustedTarget = baselineWater + adjustment;
   const progressPct = Math.min(100, Math.round((water / adjustedTarget) * 100));
@@ -92,12 +100,11 @@ export default function Weather() {
         subtitle="Context-aware nutrition and dynamic hydration adapting to real-time climate conditions."
       >
         <div className="flex items-center gap-2">
-          <Badge color="blue">
-            <MapPin size={11} className="mr-1 inline" /> {city}
-          </Badge>
+          {city && <Badge color="blue"><MapPin size={11} className="mr-1 inline" /> {city}</Badge>}
           <button
-            onClick={() => fetchWeather(coords.lat, coords.lon, city)}
+            onClick={() => selectedLocation ? fetchWeather(selectedLocation) : useCurrentLocation()}
             className="icon-btn"
+            disabled={loading}
             title="Refresh weather"
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
@@ -108,10 +115,13 @@ export default function Weather() {
       {/* City Switcher */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-bold text-mist">Quick Location:</span>
+        <button onClick={useCurrentLocation} className="btn btn-outline btn-xs">
+          <MapPin size={12} /> Use my location
+        </button>
         {POPULAR_CITIES.map((c) => (
           <button
             key={c.name}
-            onClick={() => handleSelectCity(c)}
+            onClick={() => fetchWeather(c)}
             className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
               city === c.name
                 ? "bg-leaf-500 text-white shadow-xs"
@@ -127,7 +137,7 @@ export default function Weather() {
         <Card className="flex min-h-[300px] items-center justify-center p-8">
           <div className="text-center">
             <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-leaf-500 border-t-transparent" />
-            <p className="mt-3 text-xs font-semibold text-mist">Connecting to Open-Meteo forecast...</p>
+            <p className="mt-3 text-xs font-semibold text-mist">Loading local conditions…</p>
           </div>
         </Card>
       ) : error ? (
@@ -135,7 +145,7 @@ export default function Weather() {
           <p className="font-bold">Weather service unavailable</p>
           <p className="mt-1">{error}</p>
           <button
-            onClick={() => fetchWeather(coords.lat, coords.lon, city)}
+            onClick={() => selectedLocation ? fetchWeather(selectedLocation) : useCurrentLocation()}
             className="btn btn-outline btn-xs mt-3 text-red-700"
           >
             Retry
@@ -156,13 +166,13 @@ export default function Weather() {
                     </p>
                     <div className="mt-2 flex items-start">
                       <span className="font-display text-7xl font-bold tracking-tight text-ink">
-                        {Math.round(currentW?.temperature || 26)}
+                        {Math.round(currentW.temperature)}
                       </span>
                       <span className="mt-2 text-xl font-bold text-mist">°C</span>
                     </div>
                     <p className="mt-2 text-sm font-bold text-ink">
-                      Feels like {Math.round(currentW?.apparent_temperature || currentW?.temperature || 26)}°C with{" "}
-                      {Math.round(currentW?.humidity || 50)}% humidity
+                      Feels like {Math.round(currentW.apparent_temperature ?? currentW.temperature)}°C with{" "}
+                      {Math.round(currentW.humidity)}% humidity
                     </p>
                   </div>
                   <div className="grid h-20 w-20 place-items-center rounded-3xl bg-leaf-100 text-leaf-600">
@@ -175,21 +185,21 @@ export default function Weather() {
                     <div className="flex items-center gap-1.5 text-xs text-mist">
                       <Droplets size={14} className="text-leaf-500" /> Humidity
                     </div>
-                    <p className="mt-1 text-base font-extrabold text-ink">{Math.round(currentW?.humidity || 50)}%</p>
+                    <p className="mt-1 text-base font-extrabold text-ink">{Math.round(currentW.humidity)}%</p>
                   </div>
                   <div className="rounded-xl border border-line bg-leaf-50/20 p-3">
                     <div className="flex items-center gap-1.5 text-xs text-mist">
                       <Thermometer size={14} className="text-leaf-500" /> Apparent Temp
                     </div>
                     <p className="mt-1 text-base font-extrabold text-ink">
-                      {Math.round(currentW?.apparent_temperature || currentW?.temperature || 26)}°C
+                      {Math.round(currentW.apparent_temperature ?? currentW.temperature)}°C
                     </p>
                   </div>
                   <div className="col-span-2 rounded-xl border border-line bg-leaf-50/20 p-3 sm:col-span-1">
                     <div className="flex items-center gap-1.5 text-xs text-mist">
                       <Sparkles size={14} className="text-leaf-500" /> Source
                     </div>
-                    <p className="mt-1 text-xs font-bold text-ink">Open-Meteo Live</p>
+                    <p className="mt-1 text-xs font-bold text-ink">{currentW.is_stale ? "Last available reading" : "Open-Meteo"}</p>
                   </div>
                 </div>
               </div>
@@ -225,10 +235,7 @@ export default function Weather() {
                     {adjustment > 0 && ` + ${(adjustment / 1000).toFixed(2)} L due to temperature/humidity`}
                   </p>
                   <button
-                    onClick={() => {
-                      addWater(250);
-                      toast("Logged 250 ml of water.");
-                    }}
+                    onClick={() => addWater(250)}
                     className="btn btn-primary btn-xs mt-3"
                   >
                     <Plus size={12} className="mr-1" /> Log 250 ml
@@ -285,12 +292,12 @@ export default function Weather() {
                       ))}
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2 text-[11px] text-mist">
-                      <span>{Math.round(food.kcal_per_100g || 0)} kcal / 100g</span>
-                      <span className="font-semibold text-leaf-700">
-                        {food.protein_per_100g || 0}g protein
-                      </span>
-                    </div>
+                    {food.kcal_per_100g != null && food.protein_per_100g != null && (
+                      <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2 text-[11px] text-mist">
+                        <span>{Math.round(food.kcal_per_100g)} kcal / 100g</span>
+                        <span className="font-semibold text-leaf-700">{food.protein_per_100g}g protein</span>
+                      </div>
+                    )}
                   </Card>
                 ))}
               </div>

@@ -1,4 +1,6 @@
 from unittest.mock import patch
+from app.extensions import db
+from app.models.food import Food
 from app.services.weather_service import (
     calculate_weather_hydration_guidance,
     get_weather_food_suggestions,
@@ -23,11 +25,29 @@ def test_weather_hydration_guidance():
 
 
 def test_weather_food_suggestions(app):
-    # Hot day -> cooling, hydrating foods
-    suggs = get_weather_food_suggestions(temperature=34.0, humidity=50.0, user_diet="veg")
-    assert len(suggs) > 0
-    for s in suggs:
-        assert s["diet"] in ["vegan", "veg"]
+    foods = [
+        Food(name_en="Steamed Snack", tags=["steamed"], diet="vegan"),
+        Food(name_en="Cold Yogurt", tags=["cooling"], diet="veg", allergens=["milk"]),
+        Food(name_en="Cucumber Salad", tags=["cooling", "hydrating"], diet="vegan"),
+        Food(name_en="Warm Soup", tags=["warming", "soup"], diet="vegan"),
+    ]
+    for food in foods:
+        food.kcal_per_100g = 30
+        food.protein_per_100g = 2
+        food.carbs_per_100g = 6
+        food.fat_per_100g = 0
+    db.session.add_all(foods)
+    db.session.flush()
+
+    hot = get_weather_food_suggestions(
+        temperature=34.0, humidity=75.0, user_diet="veg", user_allergens=["Milk"],
+    )
+    assert [food["name_en"] for food in hot] == ["Cucumber Salad", "Steamed Snack"]
+    assert hot[0]["kcal_per_100g"] == 30
+    assert hot[0]["tags"] == ["cooling", "hydrating"]
+
+    cold = get_weather_food_suggestions(temperature=15.0, humidity=45.0, user_diet="vegan")
+    assert [food["name_en"] for food in cold] == ["Warm Soup"]
 
 
 def test_weather_api_endpoints(client):
@@ -61,3 +81,13 @@ def test_weather_api_endpoints(client):
         assert "weather" in rec_data
         assert "hydration" in rec_data
         assert "food_suggestions" in rec_data
+
+
+def test_weather_recommendations_without_current_conditions(client):
+    with patch("app.services.weather_service.fetch_open_meteo", return_value={}):
+        response = client.get("/api/v1/weather/recommendations?lat=10&lon=76")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["weather"]["is_fallback"] is True
+    assert data["food_suggestions"] == []

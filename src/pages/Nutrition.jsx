@@ -102,7 +102,7 @@ function MealSection({ meal, onAdd, onEdit, onDelete }) {
 }
 
 export default function Nutrition() {
-  const { totals, targets, diary, resolveFood, removeDiaryItem, addDiaryItem, loadDiaryForDate, auth, toast } = useApp();
+  const { totals, targets, diary, diaryDate, resolveFood, removeDiaryItem, addDiaryItem, loadDiaryForDate, auth, toast } = useApp();
   const location = useLocation();
   const [modal, setModal] = useState({ open: false, meal: suggestedMeal(), focus: null });
 
@@ -123,6 +123,7 @@ export default function Nutrition() {
 
   const handleEdit = (meal, it, food) => {
     setEditingItem({
+      date: diaryDate,
       meal,
       targetMeal: meal,
       it,
@@ -132,7 +133,7 @@ export default function Nutrition() {
   };
 
   const saveEdit = async () => {
-    if (!editingItem) return;
+    if (editingItem?.date !== localToday()) return;
     const { meal, targetMeal, it, quantity } = editingItem;
     const isApi = Boolean(it._logId && auth?.isAuthenticated);
 
@@ -165,6 +166,7 @@ export default function Nutrition() {
 
     const rawLog = it.customFood?._raw || null;
     const deletedInfo = {
+      date: diaryDate,
       meal,
       it,
       food,
@@ -183,7 +185,7 @@ export default function Nutrition() {
   };
 
   const handleUndo = async () => {
-    if (!undoState) return;
+    if (undoState?.date !== localToday()) return;
     clearTimeout(undoState.timerId);
     const { meal, it, food, rawLog } = undoState;
 
@@ -194,7 +196,7 @@ export default function Nutrition() {
           food_name: rawLog.food_name || food.name,
           meal: rawLog.meal,
           logged_at: nowUtcIso(),
-          log_date: localToday(),
+          log_date: undoState.date,
           quantity: rawLog.quantity || it.servings || 1,
           portion_label: rawLog.portion_label || "serving",
           portion_grams: rawLog.portion_grams || 100,
@@ -203,6 +205,7 @@ export default function Nutrition() {
         toast(`Restored ${food.name}`);
       } catch {
         // Fallback local re-add
+        if (undoState.date !== localToday()) return;
         addDiaryItem(meal, it, it.servings || 1);
         toast(`Restored ${food.name}`);
       }
@@ -243,7 +246,7 @@ export default function Nutrition() {
       </PageHeader>
 
       {/* Undo Banner if an item was just deleted */}
-      {undoState && (
+      {undoState?.date === diaryDate && (
         <div className="flex items-center justify-between rounded-2xl border border-leaf-300 bg-leaf-100/90 px-4 py-3 shadow-md">
           <p className="text-xs font-bold text-leaf-800">
             Removed <span className="font-extrabold">{undoState.food?.name}</span> from diary.
@@ -400,7 +403,7 @@ export default function Nutrition() {
       <AddFoodModal open={modal.open} defaultMeal={modal.meal} focusFoodId={modal.focus} onClose={() => setModal((m) => ({ ...m, open: false }))} />
 
       {/* Edit Entry Modal */}
-      {editingItem && (
+      {editingItem?.date === diaryDate && (
         <Modal
           open={Boolean(editingItem)}
           onClose={() => setEditingItem(null)}

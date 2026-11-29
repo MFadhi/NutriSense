@@ -84,13 +84,15 @@ def get_weather_recommendations():
         baseline_water_ml=baseline_water_ml,
     )
 
-    food_suggestions = get_weather_food_suggestions(
-        temperature=temp,
-        humidity=humidity,
-        user_diet=user_diet,
-        user_allergens=user_allergens,
-        limit=6,
-    )
+    food_suggestions = []
+    if not weather.get("is_fallback"):
+        food_suggestions = get_weather_food_suggestions(
+            temperature=temp,
+            humidity=humidity,
+            user_diet=user_diet,
+            user_allergens=user_allergens,
+            limit=6,
+        )
 
     return jsonify({
         "weather": weather,

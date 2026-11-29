@@ -149,18 +149,13 @@ export default function RecipeModal({
         subtitle={`${recipe.time || (recipe.prep_time_minutes + recipe.cook_time_minutes)} min · ${recipe.difficulty || "Easy"} · ${(recipe.tags || []).join(" · ")}`}
         maxW="max-w-2xl"
       >
-        <div className="relative">
-          <img
-            src={recipe.image || recipe.image_url}
-            alt={recipe.name}
-            className="h-48 w-full rounded-2xl border border-line object-cover sm:h-56"
-          />
+        <div className="flex justify-end">
           <button
             onClick={handleFavoriteToggle}
-            className={`absolute top-3 right-3 grid h-9 w-9 place-items-center rounded-full backdrop-blur transition-all ${
+            className={`grid h-9 w-9 place-items-center rounded-full border border-line transition-colors ${
               isFavorite
                 ? "bg-red-500 text-white shadow-md"
-                : "bg-ink/40 text-white hover:bg-ink/60"
+                : "bg-white text-mist hover:bg-leaf-100 hover:text-leaf-700"
             }`}
             title={isFavorite ? "Remove from favorites" : "Save as favorite"}
           >

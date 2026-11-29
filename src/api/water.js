@@ -7,8 +7,11 @@ const isMock = import.meta.env.VITE_USE_MOCK === 'true';
 export const addWater = (body) =>
   isMock ? mockWater.addWater(body) : post('/water', body);
 
-export const getWater = (date) =>
-  isMock ? mockWater.getWater(date) : get(`/water?date=${date}`);
+export const getWater = async (date) => {
+  if (isMock) return mockWater.getWater(date);
+  const { entries } = await get(`/water?date=${date}`);
+  return entries;
+};
 
 export const deleteWater = (id) =>
   isMock ? mockWater.deleteWater(id) : del(`/water/${id}`);

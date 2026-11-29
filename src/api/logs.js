@@ -7,8 +7,11 @@ const isMock = import.meta.env.VITE_USE_MOCK === 'true';
 export const createLog = (body) =>
   isMock ? mockLogs.createLog(body) : post('/logs', body);
 
-export const getLogs = (date) =>
-  isMock ? mockLogs.getLogs(date) : get(`/logs?date=${date}`);
+export const getLogs = async (date) => {
+  if (isMock) return mockLogs.getLogs(date);
+  const { meals } = await get(`/logs?date=${date}`);
+  return Object.values(meals).flatMap(({ logs }) => logs);
+};
 
 export const updateLog = (id, body) =>
   isMock ? mockLogs.updateLog(id, body) : patch(`/logs/${id}`, body);

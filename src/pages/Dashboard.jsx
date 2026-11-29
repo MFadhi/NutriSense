@@ -27,7 +27,6 @@ import { HEALTH_TIPS, QUOTES, WEEKLY } from "../data/extras";
 import { WEATHER } from "../services/weather";
 import { getDailyDashboard, getWeeklyDashboard } from "../api/dashboard";
 import { getWeatherRecommendations } from "../api/weather";
-import { localToday } from "../utils/date";
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -50,7 +49,7 @@ const QUICK_ACTIONS = [
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { profile, totals, targets, water, addWater, resetWater, diary, resolveFood, auth } = useApp();
+  const { profile, totals, targets, water, addWater, resetWater, diary, diaryDate, resolveFood, auth } = useApp();
 
   /* API data */
   const [dailyData, setDailyData]   = useState(null);
@@ -66,25 +65,20 @@ export default function Dashboard() {
   // Load API data when authenticated
   useEffect(() => {
     if (!isAuthenticated) return;
-    const today = localToday();
-    getDailyDashboard(today)
-      .then(setDailyData)
-      .catch(() => setDailyData(null));
-
-    const endDate = today;
-    getWeeklyDashboard(endDate, 7)
+    getWeeklyDashboard(diaryDate, 7)
       .then(setWeeklyData)
       .catch(() => setWeeklyData(null));
-  }, [isAuthenticated]);
+  }, [isAuthenticated, diaryDate]);
 
   // Reload daily when diary changes (after a log entry)
   useEffect(() => {
     if (!isAuthenticated) return;
-    const today = localToday();
-    getDailyDashboard(today)
-      .then(setDailyData)
+    let active = true;
+    getDailyDashboard(diaryDate)
+      .then((data) => { if (active) setDailyData(data); })
       .catch(() => {});
-  }, [totals, isAuthenticated]);
+    return () => { active = false; };
+  }, [totals, isAuthenticated, diaryDate]);
 
   /* Decide which values to display */
   const displayTargets = isAuthenticated && dailyData?.targets
@@ -97,7 +91,7 @@ export default function Dashboard() {
       }
     : targets;
 
-  const displayTotals = isAuthenticated && dailyData?.consumed
+  const displayTotals = isAuthenticated && dailyData?.date === diaryDate && dailyData.consumed
     ? {
         calories: dailyData.consumed.kcal,
         protein: dailyData.consumed.protein_g,
@@ -107,9 +101,7 @@ export default function Dashboard() {
       }
     : totals;
 
-  const displayWater = isAuthenticated && dailyData?.water
-    ? dailyData.water.ml
-    : water;
+  const displayWater = water;
 
   const displayWaterGoal = isAuthenticated && dailyData?.water
     ? dailyData.water.goal_ml

@@ -20,12 +20,13 @@ import {
 import { useApp } from "../context/AppContext";
 import { FOODS } from "../data/foods";
 import { RECIPES } from "../data/recipes";
-import { WEATHER } from "../services/weather";
+import { getCurrentWeather } from "../api/weather";
 import { NAV } from "./Sidebar";
 import { Thumb } from "./ui";
 import AuthModal from "./AuthModal";
 
 const NOTIF_ICONS = { droplets: Droplets, chef: ChefHat, file: FileText };
+const WEATHER_REFRESH_MS = 30 * 60 * 1000;
 
 function useOutside(ref, onClose) {
   useEffect(() => {
@@ -46,6 +47,52 @@ export default function Topbar({ onMenu }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [weatherLabel, setWeatherLabel] = useState("Finding local weather…");
+
+  useEffect(() => {
+    const geolocation = navigator.geolocation;
+    if (!geolocation) {
+      setWeatherLabel("Location unavailable");
+      return;
+    }
+
+    let active = true;
+    const refreshWeather = () => {
+      geolocation.getCurrentPosition(
+        async ({ coords }) => {
+          if (!active) return;
+          try {
+            const weather = await getCurrentWeather(
+              coords.latitude,
+              coords.longitude,
+              "Current Location",
+            );
+            if (!active) return;
+            if (weather.is_fallback || !Number.isFinite(weather.temperature)) {
+              setWeatherLabel("Weather unavailable");
+              return;
+            }
+            const temperature = Math.round(weather.temperature);
+            setWeatherLabel(`${temperature}°C · ${weather.is_stale ? "Last reported locally" : "Current location"}`);
+          } catch {
+            if (active) setWeatherLabel("Weather unavailable");
+          }
+        },
+        (error) => {
+          if (!active) return;
+          setWeatherLabel(error.code === 1 ? "Location permission denied" : "Location unavailable");
+        },
+        { timeout: 10000, maximumAge: 60000 },
+      );
+    };
+
+    refreshWeather();
+    const refreshTimer = window.setInterval(refreshWeather, WEATHER_REFRESH_MS);
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+    };
+  }, []);
 
   const searchRef = useRef(null);
   const notifRef = useRef(null);
@@ -157,7 +204,7 @@ export default function Topbar({ onMenu }) {
             className="hidden items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold text-leaf-700 shadow-sm transition-all hover:border-leaf-300 hover:bg-leaf-75 md:flex"
           >
             <CloudSun size={15} className="text-leaf-500" />
-            {WEATHER.temp}°C · Pune
+            <span aria-live="polite">{weatherLabel}</span>
           </button>
 
           {/* Notifications */}

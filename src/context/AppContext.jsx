@@ -110,6 +110,7 @@ function apiLogsToLocalDiary(logs) {
   const diary = { breakfast: [], lunch: [], snacks: [], dinner: [] };
   for (const log of logs || []) {
     const mealKey = log.meal === "snack" ? "snacks" : log.meal;
+    const servings = Number(log.quantity) || 1;
     if (!diary[mealKey]) diary[mealKey] = [];
     diary[mealKey].push({
       id: log.id,
@@ -120,20 +121,30 @@ function apiLogsToLocalDiary(logs) {
         name: log.food_name,
         serving: log.portion_label || `${log.portion_grams || 100}g`,
         category: "API",
-        calories: log.kcal || 0,
-        protein: log.protein_g || 0,
-        carbs: log.carbs_g || 0,
-        fat: log.fat_g || 0,
+        calories: (log.kcal || 0) / servings,
+        protein: (log.protein_g || 0) / servings,
+        carbs: (log.carbs_g || 0) / servings,
+        fat: (log.fat_g || 0) / servings,
         image: null,
         iconKey: "food",
         // Keep raw for edit/display
         _raw: log,
       },
-      servings: log.quantity || 1,
+      servings,
       time: new Date(log.logged_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
     });
   }
   return diary;
+}
+
+function diaryForDate(saved, date) {
+  if (saved?.date) return saved.date === date ? saved.meals : DEFAULT_DIARY;
+
+  // Older API entries carry their date. Older guest entries only carry a clock time.
+  return Object.fromEntries(Object.entries(DEFAULT_DIARY).map(([meal, empty]) => [
+    meal,
+    saved?.[meal]?.filter((item) => item.customFood?._raw?.log_date === date) ?? empty,
+  ]));
 }
 
 export function AppProvider({ children }) {
@@ -154,9 +165,30 @@ export function AppProvider({ children }) {
   const [prefs, setPrefs] = useLocalStorage("nutrisense_prefs", DEFAULT_PREFS);
 
   /* ------------------------------------------------------------------ Diary — API-backed when authenticated */
-  const [diary, setDiary] = useLocalStorage("nutrisense_diary", DEFAULT_DIARY);
-  const [water, setWater] = useLocalStorage("nutrisense_water_ml", 0);
-  const [waterLogs, setWaterLogs] = useState([]); // API water log entries [{id, amount_ml}]
+  const [diaryDate, setDiaryDate] = useState(localToday);
+  const [savedDiary, setSavedDiary] = useLocalStorage("nutrisense_diary", null);
+  const diary = useMemo(() => diaryForDate(savedDiary, diaryDate), [savedDiary, diaryDate]);
+  const diaryRequest = useRef(0);
+  const setDiary = useCallback((update, date = localToday()) => {
+    setSavedDiary((saved) => ({
+      date,
+      meals: typeof update === "function" ? update(diaryForDate(saved, date)) : update,
+    }));
+  }, [setSavedDiary]);
+  const [savedWater, setSavedWater] = useLocalStorage("nutrisense_water_ml", null);
+  const water = savedWater?.date === diaryDate ? savedWater.total : 0;
+  const waterLogs = savedWater?.date === diaryDate ? savedWater.entries : [];
+  const waterRequest = useRef(0);
+  const setWater = useCallback((update, date = localToday()) => {
+    setSavedWater((saved) => {
+      const current = saved?.date === date ? saved : { date, total: 0, entries: [] };
+      return { ...current, ...update(current) };
+    });
+  }, [setSavedWater]);
+  const clearWater = useCallback(() => {
+    waterRequest.current += 1;
+    setSavedWater(null);
+  }, [setSavedWater]);
 
   /* --------------------------------------------------------- Local-only state */
   const [pantry, setPantry] = useLocalStorage("nutrisense_pantry", DEFAULT_PANTRY);
@@ -165,6 +197,25 @@ export function AppProvider({ children }) {
   const [reports, setReports] = useLocalStorage("nutrisense_reports", []);
   const [notifications, setNotifications] = useLocalStorage("nutrisense_notifs", DEFAULT_NOTIFICATIONS);
   const [toasts, setToasts] = useState([]);
+
+  useEffect(() => {
+    let midnightTimer;
+    const syncDate = () => {
+      window.clearTimeout(midnightTimer);
+      setDiaryDate(localToday());
+      const midnight = new Date();
+      midnight.setHours(24, 0, 0, 0);
+      midnightTimer = window.setTimeout(syncDate, midnight.getTime() - Date.now() + 1);
+    };
+    syncDate();
+    window.addEventListener("focus", syncDate);
+    document.addEventListener("visibilitychange", syncDate);
+    return () => {
+      window.clearTimeout(midnightTimer);
+      window.removeEventListener("focus", syncDate);
+      document.removeEventListener("visibilitychange", syncDate);
+    };
+  }, []);
 
   /* ------------------------------------------------------------------ Toasts */
   const toast = useCallback((message) => {
@@ -207,9 +258,9 @@ export function AppProvider({ children }) {
     const handler = () => {
       setAuth({ token: null, refreshToken: null, user: null, isAuthenticated: false });
       clearTokens();
+      diaryRequest.current += 1;
       setDiary(DEFAULT_DIARY);
-      setWater(0);
-      setWaterLogs([]);
+      clearWater();
     };
     window.addEventListener("nutrilens:signout", handler);
     return () => window.removeEventListener("nutrilens:signout", handler);
@@ -218,30 +269,37 @@ export function AppProvider({ children }) {
 
   /* --------------------------------------------- Load diary from API today */
   const loadDiaryForDate = useCallback(async (dateStr) => {
-    if (!auth.isAuthenticated) return;
+    if (!auth.isAuthenticated || dateStr !== localToday()) return;
+    const request = ++diaryRequest.current;
     try {
       const logs = await LogsAPI.getLogs(dateStr);
-      setDiary(apiLogsToLocalDiary(logs));
+      if (request !== diaryRequest.current || dateStr !== localToday()) return;
+      const apiDiary = apiLogsToLocalDiary(logs);
+      setDiary((localDiary) => Object.fromEntries(Object.entries(apiDiary).map(([meal, entries]) => [
+        meal,
+        [...entries, ...(localDiary[meal] || []).filter((item) => !item._logId)],
+      ])), dateStr);
     } catch {
       // Keep local state on failure
     }
   }, [auth.isAuthenticated, setDiary]);
 
-  // Load today's diary whenever auth status changes
+  // Load today's diary when the session or local day changes.
   useEffect(() => {
     if (auth.isAuthenticated && sessionRestored) {
-      loadDiaryForDate(localToday());
+      loadDiaryForDate(diaryDate);
     }
-  }, [auth.isAuthenticated, sessionRestored, loadDiaryForDate]);
+  }, [auth.isAuthenticated, sessionRestored, diaryDate, loadDiaryForDate]);
 
   /* -------------------------------------------- Load water from API today */
   const loadWaterForDate = useCallback(async (dateStr) => {
-    if (!auth.isAuthenticated) return;
+    if (!auth.isAuthenticated || dateStr !== localToday()) return;
+    const request = ++waterRequest.current;
     try {
       const entries = await WaterAPI.getWater(dateStr);
-      setWaterLogs(entries || []);
-      const total = (entries || []).reduce((s, e) => s + (e.amount_ml || 0), 0);
-      setWater(total);
+      if (request !== waterRequest.current || dateStr !== localToday()) return;
+      const total = entries.reduce((sum, entry) => sum + entry.amount_ml, 0);
+      setWater(() => ({ total, entries }), dateStr);
     } catch {
       // Keep local
     }
@@ -249,9 +307,9 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     if (auth.isAuthenticated && sessionRestored) {
-      loadWaterForDate(localToday());
+      loadWaterForDate(diaryDate);
     }
-  }, [auth.isAuthenticated, sessionRestored, loadWaterForDate]);
+  }, [auth.isAuthenticated, sessionRestored, diaryDate, loadWaterForDate]);
 
   /* ------------------------------------------- Load pantry & grocery from API */
   const loadPantry = useCallback(async () => {
@@ -321,13 +379,13 @@ export function AppProvider({ children }) {
 
   const logout = useCallback(() => {
     clearTokens();
+    diaryRequest.current += 1;
     setAuth({ token: null, refreshToken: null, user: null, isAuthenticated: false });
     setProfile(DEFAULT_PROFILE);
     setDiary(DEFAULT_DIARY);
-    setWater(0);
-    setWaterLogs([]);
+    clearWater();
     setToasts((t) => [...t, { id: uid("t"), message: "Signed out successfully." }]);
-  }, [setAuth, setProfile, setDiary, setWater]);
+  }, [setAuth, setProfile, setDiary, clearWater]);
 
   /* ------------------------------- Diary ------------------------------ */
   const resolveFood = useCallback(
@@ -370,6 +428,7 @@ export function AppProvider({ children }) {
    */
   const addDiaryItem = useCallback(
     async (meal, payload, servings = 1) => {
+      const date = localToday();
       const time = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
       // Map "snacks" (UI) → "snack" (API enum)
       const apiMeal = meal === "snacks" ? "snack" : meal;
@@ -387,7 +446,7 @@ export function AppProvider({ children }) {
             food_name: food.name_en,
             meal: apiMeal,
             logged_at: nowUtcIso(),
-            log_date: localToday(),
+            log_date: date,
             quantity: servings,
             portion_label: portionLabel,
             portion_grams: portionGrams,
@@ -402,11 +461,12 @@ export function AppProvider({ children }) {
       }
 
       // Local path (unauthenticated or API food fallback)
+      if (date !== localToday()) return;
       const mealKey = meal; // keep "snacks" for local dict
       setDiary((d) => ({
         ...d,
-        [mealKey]: [...(d[mealKey] || []), { id: uid("f"), servings, time, ...payload }],
-      }));
+        [mealKey]: [...(d[mealKey] || []), { ...payload, id: uid("f"), servings, time }],
+      }), date);
     },
     [auth.isAuthenticated, setDiary, loadDiaryForDate]
   );
@@ -438,33 +498,28 @@ export function AppProvider({ children }) {
   /* ------------------------------- Water ------------------------------ */
   const addWater = useCallback(
     async (ml = 250) => {
+      const today = localToday();
       if (auth.isAuthenticated) {
-        // Optimistic update
-        setWater((w) => Math.min(6000, w + ml));
         try {
-          const today = localToday();
           await WaterAPI.addWater({
             amount_ml: ml,
             log_date: today,
             logged_at: nowUtcIso(),
           });
-          // Reload to get the entry IDs for future deletion
           await loadWaterForDate(today);
           toast(`+${ml} ml water logged`);
         } catch (err) {
-          // Roll back optimistic update
-          setWater((w) => Math.max(0, w - ml));
           toast("Failed to log water — please retry.");
         }
       } else {
-        setWater((w) => Math.min(6000, w + ml));
+        setWater(({ total }) => ({ total: Math.min(6000, total + ml) }), today);
         toast(`+${ml} ml water logged`);
       }
     },
     [auth.isAuthenticated, setWater, loadWaterForDate, toast]
   );
 
-  const resetWater = useCallback(() => setWater(0), [setWater]);
+  const resetWater = useCallback(() => setWater(() => ({ total: 0 })), [setWater]);
 
   /* ------------------------------- Pantry ----------------------------- */
   const addIngredient = useCallback(
@@ -800,7 +855,7 @@ export function AppProvider({ children }) {
     profile, setProfile, saveProfileToApi,
     targets, setTargets,
     prefs, setPrefs,
-    diary, totals, addDiaryItem, removeDiaryItem, resolveFood,
+    diary, diaryDate, totals, addDiaryItem, removeDiaryItem, resolveFood,
     loadDiaryForDate,
     water, waterLogs, addWater, resetWater, loadWaterForDate,
     pantry, pantryDashboard, loadPantry, addIngredient, updateIngredient, consumeIngredient, removeIngredient,

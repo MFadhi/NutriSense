@@ -71,14 +71,14 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
     )
 
     if cached:
-        return cached.to_dict()
+        return {**cached.to_dict(), "city": city or cached.city}
 
     # Try live fetch
     try:
         data = fetch_open_meteo(lat, lon)
-        current = data.get("current", {})
-        temp = float(current.get("temperature_2m", 25.0))
-        humidity = float(current.get("relative_humidity_2m", 50.0))
+        current = data["current"]
+        temp = float(current["temperature_2m"])
+        humidity = float(current["relative_humidity_2m"])
         apparent_temp = current.get("apparent_temperature")
         if apparent_temp is not None:
             apparent_temp = float(apparent_temp)
@@ -115,6 +115,7 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
         )
         if stale:
             d = stale.to_dict()
+            d["city"] = city or stale.city
             d["is_stale"] = True
             return d
 
@@ -183,17 +184,13 @@ def get_weather_food_suggestions(
     Finds foods from the database tailored to weather conditions,
     respecting user dietary choices and allergens.
     """
-    target_tags = []
     if temperature >= 28.0:
-        target_tags.extend(["cooling", "hydrating", "fruit", "salad", "coconut", "curd"])
+        primary_tags = {"cooling", "hydrating", "fruit", "salad", "coconut", "curd"}
     elif temperature <= 20.0:
-        target_tags.extend(["warming", "comfort_food", "spiced", "soup", "hot_drink"])
-
-    if humidity >= 65.0:
-        target_tags.extend(["digestive", "light", "steamed", "fermented"])
-
-    if not target_tags:
-        target_tags = ["cooling", "hydrating", "digestive"]
+        primary_tags = {"warming", "comfort_food", "spiced", "soup", "hot_drink"}
+    else:
+        primary_tags = {"hydrating", "digestive", "light"}
+    humidity_tags = {"digestive", "light", "steamed", "fermented"} if humidity >= 65.0 else set()
 
     query = Food.query.filter_by(is_sample=True)
 
@@ -208,28 +205,18 @@ def get_weather_food_suggestions(
         allowed_diets = diet_hierarchy[user_diet.lower()]
         query = query.filter(Food.diet.in_(allowed_diets))
 
-    foods = query.all()
     matched = []
-    user_allergens_set = set(a.lower() for a in (user_allergens or []))
+    user_allergens_set = {a.strip().lower() for a in (user_allergens or [])}
 
-    for f in foods:
-        f_allergens = [a.lower() for a in (f.allergens or [])]
-        if any(a in user_allergens_set for a in f_allergens):
+    for food in query.all():
+        if user_allergens_set.intersection(a.strip().lower() for a in (food.allergens or [])):
             continue
 
-        f_tags = [t.lower() for t in (f.tags or [])]
-        if any(t in f_tags for t in target_tags):
-            matched.append(f.to_dict())
-            if len(matched) >= limit:
-                break
+        tags = {tag.lower() for tag in (food.tags or [])}
+        temperature_matches = len(tags & primary_tags)
+        humidity_matches = len(tags & (humidity_tags - primary_tags))
+        if temperature_matches or humidity_matches:
+            matched.append((-temperature_matches, -humidity_matches, food.id, food))
 
-    # If no foods matched specific tags (e.g. minimal test suite), return safe candidates
-    if not matched:
-        for f in foods:
-            f_allergens = [a.lower() for a in (f.allergens or [])]
-            if not any(a in user_allergens_set for a in f_allergens):
-                matched.append(f.to_dict())
-                if len(matched) >= limit:
-                    break
-
-    return matched
+    matched.sort()
+    return [food.to_dict(include_nutrition=True) for _, _, _, food in matched[:limit]]
