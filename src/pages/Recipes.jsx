@@ -367,12 +367,12 @@ export default function Recipes() {
             <span className="grid h-12 w-12 place-items-center rounded-full bg-leaf-100 text-leaf-700 mb-3">
               <FileText size={22} />
             </span>
-            <h3 className="text-sm font-extrabold text-ink">No Confirmed Laboratory Report Found</h3>
+            <h3 className="text-sm font-extrabold text-ink">No Laboratory Values Recorded</h3>
             <p className="mt-1 max-w-md text-xs font-medium text-mist">
-              {labData.message || "Upload and confirm your laboratory report to receive personalized recipe recommendations based on your nutritional needs."}
+              Enter your laboratory values in Lab Reports to see personalized recipe recommendations.
             </p>
             <button
-              onClick={() => navigate("/labs")}
+              onClick={() => navigate("/lab-reports")}
               className="btn btn-primary btn-sm mt-4"
             >
               Go to Lab Reports <ArrowRight size={14} />

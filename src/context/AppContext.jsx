@@ -431,38 +431,37 @@ export function AppProvider({ children }) {
       const date = localToday();
       const time = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
       // Map "snacks" (UI) → "snack" (API enum)
-      const apiMeal = meal === "snacks" ? "snack" : meal;
+      const mealKey = meal === "snack" ? "snacks" : meal;
+      const apiMeal = mealKey === "snacks" ? "snack" : mealKey;
 
       if (auth.isAuthenticated && payload.apiFood) {
-        // API path — use the food from the backend
         const food = payload.apiFood;
         const defaultPortion = food.portions?.find((p) => p.is_default) || food.portions?.[0];
         const portionGrams = payload.portionGrams || defaultPortion?.grams || 100;
         const portionLabel = payload.portionLabel || defaultPortion?.label || "serving";
-
-        try {
-          await LogsAPI.createLog({
-            food_id: food.id,
-            food_name: food.name_en,
-            meal: apiMeal,
-            logged_at: nowUtcIso(),
-            log_date: date,
-            quantity: servings,
-            portion_label: portionLabel,
-            portion_grams: portionGrams,
-          });
-          // Refresh diary from API
-          await loadDiaryForDate(localToday());
-          return;
-        } catch (err) {
-          // Fallback to local
-          console.warn("API log failed, using local:", err);
+        const { log } = await LogsAPI.createLog({
+          food_id: food.id,
+          food_name: food.name_en,
+          meal: apiMeal,
+          logged_at: nowUtcIso(),
+          log_date: date,
+          quantity: servings,
+          portion_label: portionLabel,
+          portion_grams: portionGrams,
+          ...(payload.portionId ? { portion_id: payload.portionId } : { grams: portionGrams }),
+        });
+        if (date === localToday()) {
+          const [item] = apiLogsToLocalDiary([log])[mealKey];
+          setDiary((d) => ({
+            ...d,
+            [mealKey]: [...(d[mealKey] || []).filter((entry) => entry.id !== item.id), item],
+          }), date);
+          void loadDiaryForDate(date);
         }
+        return;
       }
 
-      // Local path (unauthenticated or API food fallback)
       if (date !== localToday()) return;
-      const mealKey = meal; // keep "snacks" for local dict
       setDiary((d) => ({
         ...d,
         [mealKey]: [...(d[mealKey] || []), { ...payload, id: uid("f"), servings, time }],

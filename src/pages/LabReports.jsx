@@ -1,7 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import {
   FileText,
-  Upload,
   PlusCircle,
   TrendingUp,
   Sparkles,
@@ -23,12 +22,11 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { useApp } from "../context/AppContext";
-import { Badge, Card, PageHeader, SectionTitle, Modal } from "../components/ui";
+import { Badge, Card, PageHeader, SectionTitle } from "../components/ui";
 import {
   getConsent,
   setConsent,
   withdrawConsent,
-  uploadReport,
   listReports,
   deleteReport,
   saveResults,
@@ -83,9 +81,8 @@ function ClassificationBadge({ classification }) {
 
 export default function LabReports() {
   const { toast } = useApp();
-  const fileInputRef = useRef(null);
 
-  const [activeTab, setActiveTab] = useState("overview"); // overview | upload | manual | history | insights
+  const [activeTab, setActiveTab] = useState("overview");
   const [consentGranted, setConsentGranted] = useState(false);
   const [loadingConsent, setLoadingConsent] = useState(true);
 
@@ -100,15 +97,6 @@ export default function LabReports() {
   const [manualValues, setManualValues] = useState({});
   const [manualNotes, setManualNotes] = useState("");
   const [savingManual, setSavingManual] = useState(false);
-
-  // Upload & OCR Draft state
-  const [uploading, setUploading] = useState(false);
-  const [uploadMessage, setUploadMessage] = useState("");
-  const [ocrDraftModalOpen, setOcrDraftModalOpen] = useState(false);
-  const [ocrDraft, setOcrDraft] = useState(null);
-  const [draftReportId, setDraftReportId] = useState(null);
-  const [draftItems, setDraftItems] = useState([]);
-  const [savingDraft, setSavingDraft] = useState(false);
 
   // History chart selected parameter
   const [selectedParam, setSelectedParam] = useState("fasting_blood_glucose");
@@ -171,74 +159,6 @@ export default function LabReports() {
       } catch (err) {
         toast(err?.message || "Failed to withdraw consent.");
       }
-    }
-  };
-
-  const handleFileUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const fd = new FormData();
-    fd.append("file", file);
-
-    setUploading(true);
-    setUploadMessage("");
-    try {
-      const res = await uploadReport(fd);
-      const extracted = res.draft?.extracted_parameters || [];
-      loadAllData();
-      if (!extracted.length) {
-        setUploadMessage("The report uploaded, but no supported values could be extracted. Try a clearer image or a PDF with selectable text, or enter the values manually.");
-        return;
-      }
-      setDraftReportId(res.report_id);
-      setOcrDraft(res.draft);
-      setDraftItems(
-        extracted.map((p, idx) => ({
-          ...p,
-          tempId: idx,
-          enabled: true,
-        }))
-      );
-      setOcrDraftModalOpen(true);
-      toast("Report processed. Please verify extracted parameters.");
-    } catch (err) {
-      setUploadMessage(err?.status === 413
-        ? "The report is too large. Choose a file smaller than 10 MB."
-        : err?.message || "Failed to upload and extract report.");
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
-  const handleConfirmDraft = async () => {
-    const toSave = draftItems
-      .filter((i) => i.enabled)
-      .map((i) => ({
-        parameter: i.parameter,
-        value: parseFloat(i.value),
-        unit: i.unit,
-        test_date: ocrDraft?.test_date || manualDate,
-        report_id: draftReportId,
-      }));
-
-    if (!toSave.length) {
-      toast("No parameters selected to save.");
-      return;
-    }
-
-    setSavingDraft(true);
-    try {
-      await saveResults(toSave);
-      toast(`Successfully saved ${toSave.length} lab parameter(s).`);
-      setOcrDraftModalOpen(false);
-      loadAllData();
-      setActiveTab("overview");
-    } catch (err) {
-      toast(err?.message || "Failed to save confirmed parameters.");
-    } finally {
-      setSavingDraft(false);
     }
   };
 
@@ -314,7 +234,7 @@ export default function LabReports() {
     <div className="space-y-6">
       <PageHeader
         title="Laboratory Intelligence"
-        subtitle="Secure encrypted health markers, OCR analysis, and personalized dietary guidance."
+        subtitle="Log laboratory values, track trends, and view personalized dietary guidance."
       >
         {consentGranted && (
           <button
@@ -348,7 +268,6 @@ export default function LabReports() {
           <div className="flex flex-wrap gap-2 border-b border-line pb-3">
             {[
               { id: "overview", label: "Overview", icon: CheckCircle2 },
-              { id: "upload", label: "Upload & OCR", icon: Upload },
               { id: "manual", label: "Manual Entry", icon: PlusCircle },
               { id: "history", label: "Historical Trends", icon: TrendingUp },
               { id: "insights", label: "Nutrition Insights", icon: Sparkles },
@@ -403,14 +322,9 @@ export default function LabReports() {
               <div>
                 <div className="mb-3 flex items-center justify-between">
                   <SectionTitle title="Current Laboratory Markers" />
-                  <div className="flex gap-2">
-                    <button onClick={() => setActiveTab("upload")} className="btn btn-soft btn-xs">
-                      <Upload size={12} className="mr-1" /> Upload Report
-                    </button>
-                    <button onClick={() => setActiveTab("manual")} className="btn btn-primary btn-xs">
-                      <PlusCircle size={12} className="mr-1" /> Log Values
-                    </button>
-                  </div>
+                  <button onClick={() => setActiveTab("manual")} className="btn btn-primary btn-xs">
+                    <PlusCircle size={12} className="mr-1" /> Log Values
+                  </button>
                 </div>
 
                 {results.length === 0 ? (
@@ -418,10 +332,10 @@ export default function LabReports() {
                     <FileText size={36} className="mx-auto text-mist" />
                     <p className="mt-3 text-sm font-bold text-ink">No laboratory values recorded</p>
                     <p className="mt-1 text-xs text-mist">
-                      Upload your blood test PDF/image or enter values manually to unlock personalized insights.
+                      Enter values from your blood test to see personalized insights.
                     </p>
-                    <button onClick={() => setActiveTab("upload")} className="btn btn-primary mt-4">
-                      Upload Report
+                    <button onClick={() => setActiveTab("manual")} className="btn btn-primary mt-4">
+                      Log Values
                     </button>
                   </Card>
                 ) : (
@@ -498,51 +412,6 @@ export default function LabReports() {
                   </div>
                 </div>
               )}
-            </div>
-          )}
-
-          {activeTab === "upload" && (
-            <div className="space-y-5">
-              <Card className="p-8 text-center">
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  onChange={handleFileUpload}
-                  accept=".pdf,.png,.jpg,.jpeg"
-                  className="hidden"
-                />
-                <div className="mx-auto grid h-16 w-16 place-items-center rounded-3xl bg-leaf-100 text-leaf-600">
-                  <Upload size={28} />
-                </div>
-                <h3 className="mt-3 text-base font-bold text-ink">Upload Laboratory Report</h3>
-                <p className="mx-auto mt-1 max-w-sm text-xs text-mist">
-                  Upload PDF, PNG, or JPG lab reports. Our OCR parses values as editable drafts for your approval.
-                </p>
-                <div className="mt-5">
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading}
-                    className="btn btn-primary px-5 shadow-md shadow-leaf-500/25"
-                  >
-                    {uploading ? (
-                      <span className="flex items-center gap-2">
-                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                        Extracting Parameters...
-                      </span>
-                    ) : (
-                      <>
-                        <Upload size={14} className="mr-1.5" /> Select Report File
-                      </>
-                    )}
-                  </button>
-                </div>
-                <p className="mt-3 text-[10px] text-mist">
-                  Supported formats: PDF, JPG, PNG up to 10 MB. Extracted values require confirmation.
-                </p>
-                {uploadMessage && (
-                  <p role="status" className="mx-auto mt-3 max-w-sm text-xs font-semibold text-ink">{uploadMessage}</p>
-                )}
-              </Card>
             </div>
           )}
 
@@ -766,93 +635,6 @@ export default function LabReports() {
           )}
         </>
       )}
-
-      {/* OCR REVIEW & CONFIRMATION MODAL */}
-      <Modal
-        open={ocrDraftModalOpen}
-        onClose={() => setOcrDraftModalOpen(false)}
-        title="Verify Extracted Laboratory Values"
-      >
-        <div className="space-y-4">
-          <p className="text-xs text-mist">
-            Confirm, edit, or remove parameters extracted from your report. Nothing is saved until you click confirm.
-          </p>
-
-          <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
-            {draftItems.map((item, idx) => (
-              <div
-                key={idx}
-                className={`rounded-xl border p-3 transition-colors ${
-                  item.enabled ? "border-leaf-300 bg-leaf-50/20" : "border-line bg-gray-50 opacity-60"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={item.enabled}
-                      onChange={(e) => {
-                        const copy = [...draftItems];
-                        copy[idx].enabled = e.target.checked;
-                        setDraftItems(copy);
-                      }}
-                      className="rounded text-leaf-500"
-                    />
-                    <span className="text-xs font-bold text-ink">{item.display_name}</span>
-                  </div>
-                  {item.confidence && (
-                    <span className="text-[10px] font-semibold text-mist">
-                      {Math.round(item.confidence * 100)}% confidence
-                    </span>
-                  )}
-                </div>
-
-                {item.enabled && (
-                  <div className="mt-2 flex items-center gap-2">
-                    <input
-                      type="number"
-                      step="any"
-                      value={item.value}
-                      onChange={(e) => {
-                        const copy = [...draftItems];
-                        copy[idx].value = e.target.value;
-                        setDraftItems(copy);
-                      }}
-                      className="input h-8 w-24 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={item.unit}
-                      onChange={(e) => {
-                        const copy = [...draftItems];
-                        copy[idx].unit = e.target.value;
-                        setDraftItems(copy);
-                      }}
-                      className="input h-8 w-20 text-xs"
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              onClick={() => setOcrDraftModalOpen(false)}
-              className="btn btn-outline btn-sm"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleConfirmDraft}
-              disabled={savingDraft}
-              className="btn btn-primary btn-sm shadow-md shadow-leaf-500/25"
-            >
-              {savingDraft ? "Saving..." : "Confirm & Save Parameters"}
-            </button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

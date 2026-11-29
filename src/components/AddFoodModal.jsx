@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Minus, Plus, Search, ShieldAlert, Wheat } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Loader2, Minus, Plus, Search, ShieldAlert } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { FOODS, MEAL_TYPES } from "../data/foods";
 import { Modal, Thumb, fmt } from "./ui";
-import { searchFoods, getFood } from "../api/foods";
-import { localToday, nowUtcIso } from "../utils/date";
-import * as LogsAPI from "../api/logs";
+import { searchFoods } from "../api/foods";
 
 /** Normalise an API food into the shape AddFoodModal needs. */
 function apiFoodToDisplay(f) {
@@ -52,7 +50,7 @@ function WarningBadge({ warning }) {
 
 export default function AddFoodModal({ open, onClose, defaultMeal = "lunch", focusFoodId = null }) {
   const { addDiaryItem, toast, auth } = useApp();
-  const [meal, setMeal] = useState(defaultMeal);
+  const [meal, setMeal] = useState(defaultMeal === "snack" ? "snacks" : defaultMeal);
   const [query, setQuery] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [apiResults, setApiResults] = useState([]);
@@ -63,12 +61,14 @@ export default function AddFoodModal({ open, onClose, defaultMeal = "lunch", foc
   const [portionIdx, setPortionIdx] = useState(0);
   const [gramsMode, setGramsMode] = useState(false);
   const [customGrams, setCustomGrams] = useState(100);
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
   const debounceRef = useRef(null);
   const isAuthenticated = auth?.isAuthenticated;
 
   useEffect(() => {
     if (open) {
-      setMeal(defaultMeal);
+      setMeal(defaultMeal === "snack" ? "snacks" : defaultMeal);
       setQuery("");
       setDebouncedQ("");
       setApiResults([]);
@@ -143,46 +143,50 @@ export default function AddFoodModal({ open, onClose, defaultMeal = "lunch", foc
   } : null;
 
   const add = async (food) => {
-    const apiMeal = meal === "snacks" ? "snack" : meal;
-
-    if (isAuthenticated && food._apiFood) {
-      const pLabel = gramsMode ? "custom" : (activePortion?.label || "serving");
-      try {
-        await LogsAPI.createLog({
-          food_id: food._apiFood.id,
-          food_name: food._apiFood.name_en,
-          meal: apiMeal,
-          logged_at: nowUtcIso(),
-          log_date: localToday(),
-          quantity,
-          portion_label: pLabel,
-          portion_grams: portionGrams,
-        });
-        toast(`${food.name} logged to ${meal === "snacks" ? "Snacks" : meal}`);
-        onClose();
-        return;
-      } catch (err) {
-        // Fall through to local
-      }
+    if (submitting.current) return;
+    const isSelected = selectedFood === food;
+    const portion = isSelected
+      ? activePortion
+      : food.portions?.find((p) => p.is_default) || food.portions?.[0];
+    const customPortion = isSelected && gramsMode;
+    const servings = isSelected ? quantity : 1;
+    const grams = customPortion ? customGrams : Number(portion?.grams) || 100;
+    if (customPortion && (grams < 1 || grams > 2000)) {
+      toast("Enter a portion between 1 and 2000 g.");
+      return;
     }
+    const label = customPortion ? `${grams} g` : portion?.label || food.serving;
+    const scale = food._apiFood ? grams / 100 : 1;
 
-    // Local path (unauthenticated or API food fallback)
-    addDiaryItem(meal, {
-      customFood: {
-        id: `cf-${food.id}`,
-        name: food.name,
-        serving: gramsMode ? `${customGrams} g` : (activePortion?.label || "serving"),
-        category: food.category,
-        calories: preview?.calories || food.calories,
-        protein: preview?.protein || food.protein,
-        carbs: preview?.carbs || food.carbs,
-        fat: preview?.fat || food.fat,
-        image: food.image,
-        iconKey: food.iconKey || "food",
-      },
-    }, quantity);
-    toast(`${food.name} logged to ${meal === "snacks" ? "Snacks" : meal}`);
-    onClose();
+    submitting.current = true;
+    setSaving(true);
+    try {
+      await addDiaryItem(meal, {
+        apiFood: food._apiFood,
+        portionId: customPortion ? null : portion?.id,
+        portionLabel: label,
+        portionGrams: grams,
+        customFood: {
+          id: `cf-${food.id}`,
+          name: food.name,
+          serving: label,
+          category: food.category,
+          calories: food.calories * scale,
+          protein: food.protein * scale,
+          carbs: food.carbs * scale,
+          fat: food.fat * scale,
+          image: food.image,
+          iconKey: food.iconKey || "food",
+        },
+      }, servings);
+      toast(`${food.name} logged to ${meal === "snacks" || meal === "snack" ? "Snacks" : meal}`);
+      onClose();
+    } catch (error) {
+      toast(error?.message || "Could not log this food. Please try again.");
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
   };
 
   return (
@@ -244,7 +248,7 @@ export default function AddFoodModal({ open, onClose, defaultMeal = "lunch", foc
               key={f.id}
               onClick={() => {
                 setSelectedFood(f);
-                setPortionIdx(0);
+                setPortionIdx(Math.max(0, f.portions?.findIndex((p) => p.is_default) ?? 0));
                 setGramsMode(false);
                 setQuantity(1);
               }}
@@ -287,6 +291,7 @@ export default function AddFoodModal({ open, onClose, defaultMeal = "lunch", foc
                 <button
                   className="btn btn-xs btn-soft"
                   onClick={(e) => { e.stopPropagation(); add(f); }}
+                  disabled={saving}
                   aria-label={`Add ${f.name}`}
                 >
                   <Plus size={12} /> Add
@@ -404,6 +409,7 @@ export default function AddFoodModal({ open, onClose, defaultMeal = "lunch", foc
 
           <button
             className="btn btn-primary w-full"
+            disabled={saving}
             onClick={() => add(selectedFood)}
           >
             <Plus size={14} /> Log to {meal === "snacks" ? "Snacks" : meal.charAt(0).toUpperCase() + meal.slice(1)}
