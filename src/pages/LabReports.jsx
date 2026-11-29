@@ -103,6 +103,7 @@ export default function LabReports() {
 
   // Upload & OCR Draft state
   const [uploading, setUploading] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState("");
   const [ocrDraftModalOpen, setOcrDraftModalOpen] = useState(false);
   const [ocrDraft, setOcrDraft] = useState(null);
   const [draftReportId, setDraftReportId] = useState(null);
@@ -181,12 +182,19 @@ export default function LabReports() {
     fd.append("file", file);
 
     setUploading(true);
+    setUploadMessage("");
     try {
       const res = await uploadReport(fd);
+      const extracted = res.draft?.extracted_parameters || [];
+      loadAllData();
+      if (!extracted.length) {
+        setUploadMessage("The report uploaded, but no supported values could be extracted. Try a clearer image or a PDF with selectable text, or enter the values manually.");
+        return;
+      }
       setDraftReportId(res.report_id);
       setOcrDraft(res.draft);
       setDraftItems(
-        (res.draft?.extracted_parameters || []).map((p, idx) => ({
+        extracted.map((p, idx) => ({
           ...p,
           tempId: idx,
           enabled: true,
@@ -195,7 +203,9 @@ export default function LabReports() {
       setOcrDraftModalOpen(true);
       toast("Report processed. Please verify extracted parameters.");
     } catch (err) {
-      toast(err?.message || "Failed to upload and extract report.");
+      setUploadMessage(err?.status === 413
+        ? "The report is too large. Choose a file smaller than 10 MB."
+        : err?.message || "Failed to upload and extract report.");
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -527,8 +537,11 @@ export default function LabReports() {
                   </button>
                 </div>
                 <p className="mt-3 text-[10px] text-mist">
-                  Supported formats: PDF, JPG, PNG up to 10 MB. Never auto-saved without confirmation.
+                  Supported formats: PDF, JPG, PNG up to 10 MB. Extracted values require confirmation.
                 </p>
+                {uploadMessage && (
+                  <p role="status" className="mx-auto mt-3 max-w-sm text-xs font-semibold text-ink">{uploadMessage}</p>
+                )}
               </Card>
             </div>
           )}

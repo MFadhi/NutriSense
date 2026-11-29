@@ -49,20 +49,21 @@ async function tryRefresh() {
  * @param {boolean} retry - internal flag to prevent infinite refresh loop
  */
 export async function request(path, opts = {}, retry = true) {
+  const { timeoutMs = TIMEOUT_MS, ...fetchOptions } = opts;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(opts.headers || {}),
-  };
+  const headers = new Headers(fetchOptions.headers);
+  if (!(fetchOptions.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
   const token = getAccessToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (token) headers.set('Authorization', `Bearer ${token}`);
 
   let res;
   try {
     res = await fetch(`${BASE}${path}`, {
-      ...opts,
+      ...fetchOptions,
       headers,
       signal: controller.signal,
     });

@@ -1,4 +1,4 @@
-import { get, post, patch, del } from './client';
+import { get, post, patch, del, request } from './client';
 import { mockLab } from './mock/mockAdapter';
 
 const isMock = import.meta.env.VITE_USE_MOCK === 'true';
@@ -14,23 +14,10 @@ export const withdrawConsent = () =>
 
 export const uploadReport = (formData) => {
   if (isMock) return mockLab.uploadReport(formData);
-  // Using direct fetch via client's request pattern for multipart
-  const token = sessionStorage.getItem('nutrilens_at') || '';
-  const BASE = import.meta.env.VITE_API_URL || 'http://localhost:5001/api/v1';
-  return fetch(`${BASE}/lab/reports/upload`, {
+  return request('/lab/reports/upload', {
     method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: formData,
-  }).then(async (res) => {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw {
-        code: data?.error?.code || `http_${res.status}`,
-        message: data?.error?.message || 'Report upload failed.',
-        status: res.status,
-      };
-    }
-    return data;
+    timeoutMs: 30000,
   });
 };
 

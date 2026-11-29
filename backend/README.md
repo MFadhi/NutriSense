@@ -73,6 +73,7 @@ Configured via JSON files in `app/rules/`:
 
 ### 4. OCR Extraction
 - Modular OCR service in `app/services/ocr_service.py` using `pypdf` and `pytesseract`.
+- Install the Tesseract executable on the backend host and make it available on `PATH` for PNG and JPEG OCR. PDF extraction reads selectable text.
 - Extracted values returned as **editable drafts** with confidence scoring. Values are never saved automatically without explicit user confirmation.
 
 ### 5. Weather Integration

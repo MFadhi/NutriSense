@@ -108,8 +108,8 @@ def extract_text_from_file(file_path: str, mime_type: str) -> str:
     # 2. Image or PDF fallback
     if not text.strip() and HAS_PYTESSERACT:
         try:
-            image = Image.open(file_path)
-            text = pytesseract.image_to_string(image)
+            with Image.open(file_path) as image:
+                text = pytesseract.image_to_string(image, timeout=20)
         except Exception:
             pass
 
@@ -141,8 +141,10 @@ def extract_test_date(text: str) -> Optional[str]:
                         y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
                     else:  # DD-MM-YYYY
                         d, m, y = int(parts[0]), int(parts[1]), int(parts[2])
-                    return f"{y:04d}-{m:02d}-{d:02d}"
-            except Exception:
+                    if len(parts[2]) == 2 and len(parts[0]) != 4:
+                        y += 2000
+                    return datetime(y, m, d).date().isoformat()
+            except ValueError:
                 continue
 
     return None

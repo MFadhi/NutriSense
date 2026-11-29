@@ -1,5 +1,7 @@
 import io
 from unittest.mock import patch
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from app.models import LabConsent, LabReport, LabResult
 from app.services.encryption import encrypt_lab_value, decrypt_lab_value
 
@@ -196,3 +198,39 @@ def test_report_upload_ocr_draft(client, auth_headers):
         # Delete report
         del_rep = client.delete(f"/api/v1/lab/reports/{rep_id}", headers=auth_headers)
         assert del_rep.status_code == 200
+
+
+def test_upload_extracts_selectable_pdf_text(client, auth_headers, tmp_path, monkeypatch):
+    monkeypatch.setitem(client.application.config, "UPLOAD_FOLDER", str(tmp_path))
+    client.post("/api/v1/lab/consent", headers=auth_headers, json={"consented": True})
+    pdf = PdfWriter()
+    page = pdf.add_blank_page(width=612, height=792)
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({
+            NameObject("/F1"): DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }),
+        }),
+    })
+    content = DecodedStreamObject()
+    content.set_data(
+        b"BT /F1 12 Tf 72 720 Td (Date: 2026-02-31) Tj "
+        b"0 -16 Td (Fasting Blood Glucose: 115 mg/dL) Tj ET"
+    )
+    page.replace_contents(content)
+    report = io.BytesIO()
+    pdf.write(report)
+    report.seek(0)
+
+    response = client.post(
+        "/api/v1/lab/reports/upload",
+        headers=auth_headers,
+        data={"file": (report, "lab-report.pdf")},
+    )
+    assert response.status_code == 201
+    draft = response.get_json()["draft"]
+    assert draft["total_extracted"] == 1
+    assert draft["extracted_parameters"][0]["value"] == 115
+    assert draft["test_date"] != "2026-02-31"
