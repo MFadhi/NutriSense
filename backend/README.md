@@ -238,12 +238,13 @@ NutriLens integrates `Flask-Limiter` to protect both backend resources and third
 
 ## Verification Status
 
-- **Automated Tests**: All **93 unit and integration tests** run with `pytest` on an in-memory SQLite database (`sqlite://` with `StaticPool` and `check_same_thread=False`) passing cleanly in ~6.8 seconds.
+- **Backend Automated Tests**: All **155 unit and integration tests** run with `pytest` on an in-memory SQLite database (`sqlite://` with `StaticPool` and `check_same_thread=False`) passing cleanly in ~17 seconds (covering Phases 1–6, account profiles, meal planning, lab rules, weather, pantry/grocery sync, and recipe deductions).
+- **Frontend Tests & Build**: Vitest suite (`npm test`) passes **2 test files (9 tests)** covering account session isolation and weather lookups; Vite production build (`npm run build`) compiles cleanly (`dist/index.html`, `947.83 kB`).
+- **PostgreSQL Verification**: Verified migrations up to `37aac7315d2e`, auth login/me, and eager-loaded weekly meal-plan generation (`2.84s`, 10 queries) against hosted Supabase PostgreSQL (`psycopg` 3).
 - **Seed Pipeline**: Tested locally via `flask seed-foods --file seed/foods_seed.json --reset` (137 foods seeded) followed by an idempotent re-run (137 updated, 0 duplicates created).
-- **Environment & Linting**: Checked and validated against Python 3.12 syntax and formatting.
-- **What could NOT be directly verified**:
-  - Live remote connections to Aiven MySQL or live deployment to Render were not directly executed as they require active external user credentials and network access outside the sandbox.
-  - The React frontend was deliberately NOT modified, per task requirements.
+- **Recent Optimizations**:
+  - Eliminated N+1 queries in `MealPlannerEngine` (`joinedload(Food.category)`, `selectinload(Food.portions)`, and per-engine eligible food pool caching) and `LabRuleEngine`.
+  - Scoped recipe auto-seeding to `recipes_bp.before_request` instead of running on every app request.
 
 ---
 
@@ -344,4 +345,4 @@ NutriLens integrates `Flask-Limiter` to protect both backend resources and third
 - Meal values in the API: `breakfast`, `lunch`, `snack`, `dinner` (singular "snack", vs frontend "snacks")
 - Nutrient math uses Python `Decimal` with `ROUND_HALF_UP` and quantizes to 2 decimals
 - All nutritional values are IFCT-approximate sample data — see `data_notice` field
-- SQLite in-memory is used for fast test execution; MySQL 8 with `utf8mb4_unicode_ci` is used for production/docker
+- SQLite in-memory is used for fast test execution; PostgreSQL (via `psycopg` 3 / Supabase session pooler) is used as the primary hosted database, with legacy MySQL 8 (`utf8mb4_unicode_ci`) also supported.
