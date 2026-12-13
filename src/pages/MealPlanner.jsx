@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import {
   CalendarDays,
   Sparkles,
@@ -38,6 +38,18 @@ import {
 const DAYS_OF_WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export default function MealPlanner() {
+  const { auth, setAuthModalOpen } = useApp();
+  if (!auth.isAuthenticated) {
+    return (
+      <PageHeader title="Meal Planner" subtitle="Sign in to create meal plans and open your saved plans.">
+        <button className="btn btn-primary btn-sm" onClick={() => setAuthModalOpen(true)}>Sign in</button>
+      </PageHeader>
+    );
+  }
+  return <AccountMealPlanner />;
+}
+
+function AccountMealPlanner() {
   const { toast } = useApp();
 
   const [viewMode, setViewMode] = useState("weekly"); // weekly | daily
@@ -65,7 +77,7 @@ export default function MealPlanner() {
   const [loadingSavedPlans, setLoadingSavedPlans] = useState(false);
 
   // Preferences modal
-  const [prefsModalOpen, setPrefsModalOpen] = useState(false);
+  const [prefsDraft, setPrefsDraft] = useState(null);
   const [plannerPrefs, setPlannerPrefs] = useState({
     meals_per_day: 4,
     include_snacks: true,
@@ -73,24 +85,33 @@ export default function MealPlanner() {
     allergies: [],
   });
 
-  // Initial load
+  // The API lists saved snapshots newest first. An explicit active plan takes priority.
   useEffect(() => {
-    loadPreferencesAndGenerate();
-  }, []);
-
-  const loadPreferencesAndGenerate = async () => {
-    setLoading(true);
-    try {
-      const prefs = await getMealPreferences().catch(() => null);
-      if (prefs) setPlannerPrefs(prefs);
-      const wPlan = await generateWeeklyPlan();
-      setWeeklyPlan(wPlan);
-    } catch (err) {
-      toast(err?.message || "Failed to generate initial plan.");
-    } finally {
-      setLoading(false);
-    }
-  };
+    let cancelled = false;
+    const restore = async () => {
+      try {
+        const [prefs, plans] = await Promise.all([getMealPreferences(), listMealPlans()]);
+        if (cancelled) return;
+        setPlannerPrefs(prefs);
+        const current = plans.find((plan) => plan.is_active) || plans[0];
+        if (current) {
+          const byType = (type) => current.plan_type === type ? current : plans.find((plan) => plan.plan_type === type);
+          setWeeklyPlan(byType("weekly")?.plan_data || null);
+          setDailyPlan(byType("daily")?.plan_data || null);
+          setViewMode(current.plan_type);
+        } else {
+          const plan = await generateWeeklyPlan();
+          if (!cancelled) setWeeklyPlan(plan);
+        }
+      } catch (err) {
+        if (!cancelled) toast(err?.message || "Couldn't load your meal plans.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    restore();
+    return () => { cancelled = true; };
+  }, [toast]);
 
   const handleGenerateWeekly = async () => {
     setGenerating(true);
@@ -142,7 +163,7 @@ export default function MealPlanner() {
 
   const handleApplySwap = (newMeal) => {
     if (viewMode === "weekly" && weeklyPlan) {
-      const copy = { ...weeklyPlan };
+      const copy = structuredClone(weeklyPlan);
       const currentDay = copy.days[selectedDayIdx];
       currentDay.meals[swapMealKey] = newMeal;
 
@@ -161,7 +182,7 @@ export default function MealPlanner() {
       );
       setWeeklyPlan(copy);
     } else if (viewMode === "daily" && dailyPlan) {
-      const copy = { ...dailyPlan };
+      const copy = structuredClone(dailyPlan);
       copy.meals[swapMealKey] = newMeal;
       copy.totals.kcal = Math.round(
         Object.values(copy.meals).reduce((s, m) => s + (m.total_kcal || 0), 0)
@@ -223,13 +244,13 @@ export default function MealPlanner() {
     }
   };
 
-  const handleSetActive = async (planId) => {
+  const handleSetActive = async (plan) => {
     try {
-      await setActiveMealPlan(planId);
+      await setActiveMealPlan(plan.id);
       setSavedPlansList((prev) =>
-        prev.map((p) => ({ ...p, is_active: p.id === planId }))
+        prev.map((p) => ({ ...p, is_active: p.id === plan.id }))
       );
-      toast("Plan marked as active!");
+      handleLoadSavedPlan(plan);
     } catch (err) {
       toast(err?.message || "Failed to set active plan.");
     }
@@ -262,9 +283,10 @@ export default function MealPlanner() {
   const handleSavePreferences = async (e) => {
     e.preventDefault();
     try {
-      await updateMealPreferences(plannerPrefs);
+      await updateMealPreferences(prefsDraft);
+      setPlannerPrefs(prefsDraft);
       toast("Preferences updated! Re-generating plan...");
-      setPrefsModalOpen(false);
+      setPrefsDraft(null);
       handleGenerateWeekly();
     } catch (err) {
       toast(err?.message || "Failed to save preferences.");
@@ -288,18 +310,21 @@ export default function MealPlanner() {
       >
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setPrefsModalOpen(true)}
+            onClick={() => setPrefsDraft(plannerPrefs)}
+            disabled={loading}
             className="btn btn-outline btn-xs"
           >
             <SlidersHorizontal size={13} className="mr-1" /> Preferences
           </button>
           <button
             onClick={handleOpenSavedPlans}
+            disabled={loading}
             className="btn btn-outline btn-xs"
           >
             <FolderOpen size={13} className="mr-1" /> Saved Plans
           </button>
           <button
+            disabled={loading || generating || !currentDayData}
             onClick={() => {
               setPlanTitle(
                 `${viewMode === "weekly" ? "Weekly" : "Daily"} Plan - ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
@@ -312,7 +337,7 @@ export default function MealPlanner() {
           </button>
           <button
             onClick={viewMode === "weekly" ? handleGenerateWeekly : handleGenerateDaily}
-            disabled={generating}
+            disabled={loading || generating}
             className="btn btn-primary btn-xs shadow-xs"
           >
             <RefreshCw size={13} className={`mr-1 ${generating ? "animate-spin" : ""}`} />
@@ -325,7 +350,8 @@ export default function MealPlanner() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
         <div className="flex gap-2">
           <button
-            onClick={() => setViewMode("weekly")}
+            disabled={loading || generating}
+            onClick={() => weeklyPlan ? setViewMode("weekly") : handleGenerateWeekly()}
             className={`rounded-xl px-4 py-2 text-xs font-bold transition-all ${
               viewMode === "weekly"
                 ? "bg-leaf-500 text-white shadow-md shadow-leaf-500/25"
@@ -335,6 +361,7 @@ export default function MealPlanner() {
             <CalendarDays size={14} className="mr-1.5 inline" /> 7-Day Weekly Plan
           </button>
           <button
+            disabled={loading || generating}
             onClick={() => {
               if (!dailyPlan) handleGenerateDaily();
               else setViewMode("daily");
@@ -665,7 +692,7 @@ export default function MealPlanner() {
                     </button>
                     {!plan.is_active && (
                       <button
-                        onClick={() => handleSetActive(plan.id)}
+                        onClick={() => handleSetActive(plan)}
                         className="btn btn-outline btn-xs"
                         title="Set active"
                       >
@@ -689,8 +716,8 @@ export default function MealPlanner() {
 
       {/* PREFERENCES MODAL */}
       <Modal
-        open={prefsModalOpen}
-        onClose={() => setPrefsModalOpen(false)}
+        open={Boolean(prefsDraft)}
+        onClose={() => setPrefsDraft(null)}
         title="Meal Planning Preferences"
       >
         <form onSubmit={handleSavePreferences} className="space-y-4">
@@ -698,9 +725,9 @@ export default function MealPlanner() {
             <label className="label">Dietary Preference</label>
             <select
               className="input"
-              value={plannerPrefs.diet_type || "veg"}
+              value={prefsDraft?.diet_type || "veg"}
               onChange={(e) =>
-                setPlannerPrefs({ ...plannerPrefs, diet_type: e.target.value })
+                setPrefsDraft({ ...prefsDraft, diet_type: e.target.value })
               }
             >
               <option value="veg">Vegetarian</option>
@@ -716,10 +743,10 @@ export default function MealPlanner() {
               <button
                 type="button"
                 onClick={() =>
-                  setPlannerPrefs({ ...plannerPrefs, meals_per_day: 3, include_snacks: false })
+                  setPrefsDraft({ ...prefsDraft, meals_per_day: 3, include_snacks: false })
                 }
                 className={`rounded-xl border p-2 text-xs font-bold ${
-                  plannerPrefs.meals_per_day === 3
+                  prefsDraft?.meals_per_day === 3
                     ? "border-leaf-500 bg-leaf-50 text-leaf-800"
                     : "border-line bg-white text-mist"
                 }`}
@@ -729,10 +756,10 @@ export default function MealPlanner() {
               <button
                 type="button"
                 onClick={() =>
-                  setPlannerPrefs({ ...plannerPrefs, meals_per_day: 4, include_snacks: true })
+                  setPrefsDraft({ ...prefsDraft, meals_per_day: 4, include_snacks: true })
                 }
                 className={`rounded-xl border p-2 text-xs font-bold ${
-                  plannerPrefs.meals_per_day === 4
+                  prefsDraft?.meals_per_day === 4
                     ? "border-leaf-500 bg-leaf-50 text-leaf-800"
                     : "border-line bg-white text-mist"
                 }`}
@@ -753,7 +780,7 @@ export default function MealPlanner() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setPrefsModalOpen(false)}
+              onClick={() => setPrefsDraft(null)}
               className="btn btn-outline btn-sm"
             >
               Cancel

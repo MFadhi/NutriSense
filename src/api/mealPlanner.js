@@ -10,13 +10,13 @@ export const updateMealPreferences = (body) =>
   isMock ? mockMealPlanner.updatePreferences(body) : put('/meal-planner/preferences', body);
 
 export const generateDailyPlan = (body = {}) =>
-  isMock ? mockMealPlanner.generateDaily(body) : post('/meal-planner/generate/daily', body);
+  isMock ? mockMealPlanner.generateDaily(body) : post('/meal-planner/generate/daily', body, { timeoutMs: 30000 });
 
 export const generateWeeklyPlan = (body = {}) =>
-  isMock ? mockMealPlanner.generateWeekly(body) : post('/meal-planner/generate/weekly', body);
+  isMock ? mockMealPlanner.generateWeekly(body) : post('/meal-planner/generate/weekly', body, { timeoutMs: 30000 });
 
 export const replaceMeal = (body) =>
-  isMock ? mockMealPlanner.replaceMeal(body) : post('/meal-planner/replace-meal', body);
+  isMock ? mockMealPlanner.replaceMeal(body) : post('/meal-planner/replace-meal', body, { timeoutMs: 20000 });
 
 export const saveMealPlan = (body) =>
   isMock ? mockMealPlanner.savePlan(body) : post('/meal-planner/save', body);

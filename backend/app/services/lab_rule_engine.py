@@ -1,6 +1,7 @@
 import os
 import json
 from typing import Dict, List, Any, Optional
+from sqlalchemy.orm import joinedload
 from ..models import Food, FoodCategory
 
 
@@ -180,7 +181,7 @@ class LabRuleEngine:
         Queries existing foods matching given tags or categories while filtering by
         diet preference and excluding allergens.
         """
-        query = Food.query.filter_by(is_sample=True)
+        query = Food.query.options(joinedload(Food.category)).filter_by(is_sample=True)
 
         # Diet filtering
         diet_hierarchy = {

@@ -1,14 +1,17 @@
-import { get } from './client';
-import { mockWeather } from './mock/mockAdapter';
+import { get } from "./client";
+import { mockWeather } from "./mock/mockAdapter";
 
-const isMock = import.meta.env.VITE_USE_MOCK === 'true';
+const isMock = import.meta.env.VITE_USE_MOCK === "true";
 
-export const getCurrentWeather = (lat = 18.5204, lon = 73.8567, city = 'Pune') => {
-  if (isMock) return mockWeather.getCurrent(lat, lon, city);
-  return get(`/weather/current?lat=${lat}&lon=${lon}&city=${encodeURIComponent(city)}`);
-};
+// A sleeping Render instance can take much longer than the normal API timeout.
+function requestWeather(path, lat, lon, city) {
+  const query = new URLSearchParams({ lat, lon });
+  if (city) query.set("city", city);
+  return get(`/weather/${path}?${query}`, { timeoutMs: 75000 });
+}
 
-export const getWeatherRecommendations = (lat = 18.5204, lon = 73.8567, city = 'Pune') => {
-  if (isMock) return mockWeather.getRecommendations(lat, lon, city);
-  return get(`/weather/recommendations?lat=${lat}&lon=${lon}&city=${encodeURIComponent(city)}`);
-};
+export const getCurrentWeather = (lat, lon, city) =>
+  isMock ? mockWeather.getCurrent(lat, lon, city) : requestWeather("current", lat, lon, city);
+
+export const getWeatherRecommendations = (lat, lon, city) =>
+  isMock ? mockWeather.getRecommendations(lat, lon, city) : requestWeather("recommendations", lat, lon, city);

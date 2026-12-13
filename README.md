@@ -200,6 +200,26 @@ For a frontend-only preview, the configuration also provides a mock mode (`VITE_
 
 See the [backend documentation](backend/README.md) for database initialization, API details, and deployment configuration. Some internal configuration names still use the earlier NutriLens name.
 
+## Accounts and local review
+
+With `VITE_USE_MOCK=false`, NutriSense restores the signed-in profile from the Flask API. The backend determines record ownership from the authenticated user ID. Logging out clears the account view. Guest records remain in this browser and are kept separate from saved accounts. Older browser records without a reliable owner are left untouched and are never automatically imported.
+
+Migration `37aac7315d2e` adds optional display name, birth date and notification preferences to existing profiles. Apply it before running the updated backend. Existing accounts keep their saved data and need no reseed.
+
+For local review with a separate SQLite database, open a terminal in `backend` and override any hosted connection in `.env` for this shell.
+
+```bash
+source .venv/bin/activate
+export DATABASE_URL=sqlite:///account-review.db
+export FLASK_ENV=development
+export CORS_ORIGINS=http://localhost:5173
+flask --app app db upgrade
+flask --app app seed-foods
+flask --app app run --port 5001
+```
+
+In a second terminal at the project root, run `VITE_API_URL=http://localhost:5001/api/v1 VITE_USE_MOCK=false npm run dev`. Use two test accounts on the same browser. Save a diary entry, a notification preference and a pantry item in the first. Verify the second has its own data, then sign back into the first and reload to check the saved values.
+
 ## Testing
 
 Run the backend test suite from the `backend` directory with its virtual environment active:
@@ -208,9 +228,10 @@ Run the backend test suite from the `backend` directory with its virtual environ
 pytest -v
 ```
 
-Check the frontend production build from the repository root:
+Run the frontend account tests and production build from the repository root.
 
 ```bash
+npm test
 npm run build
 ```
 

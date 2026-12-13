@@ -1,10 +1,22 @@
-import urllib.request
-import urllib.parse
 import json
+import logging
+import math
+import urllib.parse
+import urllib.request
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone, timedelta
+from functools import cache
 from typing import Dict, Any, Optional, List
+from urllib.error import HTTPError, URLError
+
+from geonamescache import GeonamesCache
+
 from ..extensions import db
 from ..models import WeatherCache, Food
+
+logger = logging.getLogger(__name__)
+MAX_CITY_DISTANCE_KM = 25
+EARTH_RADIUS_KM = 6371
 
 WMO_WEATHER_CODES = {
     0: "Clear sky",
@@ -48,10 +60,50 @@ def fetch_open_meteo(lat: float, lon: float, timeout_s: float = 4.0) -> dict:
     }
     url = f"https://api.open-meteo.com/v1/forecast?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"User-Agent": "NutriSense/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        if resp.status != 200:
-            raise RuntimeError(f"Open-Meteo returned status {resp.status}")
-        return json.loads(resp.read().decode("utf-8"))
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                if resp.status != 200:
+                    raise HTTPError(url, resp.status, "Open-Meteo error", None, None)
+                return json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            exc.close()
+            if attempt or not 500 <= exc.code < 600:
+                raise
+        except (TimeoutError, URLError) as exc:
+            if attempt or (isinstance(exc, URLError) and not isinstance(exc.reason, TimeoutError)):
+                raise
+
+
+@cache
+def _city_index():
+    """Load only GeoNames coordinates and display names, once per worker."""
+    return sorted(
+        (city["latitude"], city["longitude"], city["name"])
+        for city in GeonamesCache().get_cities().values()
+    )
+
+
+def _nearest_city(lat: float, lon: float) -> Optional[str]:
+    """Find a nearby city offline. Do not retain user coordinates in the index."""
+    cities = _city_index()
+    radius = MAX_CITY_DISTANCE_KM / EARTH_RADIUS_KM
+    lat_range = math.degrees(radius)
+    start = bisect_left(cities, (lat - lat_range,))
+    end = bisect_right(cities, (lat + lat_range, math.inf))
+    # Compare haversine values directly. This also handles the date line.
+    best = math.sin(radius / 2) ** 2
+    nearest = None
+    cos_lat = math.cos(math.radians(lat))
+    for city_lat, city_lon, name in cities[start:end]:
+        distance = (
+            math.sin(math.radians(city_lat - lat) / 2) ** 2
+            + cos_lat * math.cos(math.radians(city_lat))
+            * math.sin(math.radians(city_lon - lon) / 2) ** 2
+        )
+        if distance <= best:
+            nearest, best = name, distance
+    return nearest
 
 
 def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> dict:
@@ -59,7 +111,16 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
     Fetches weather with a 30-minute DB cache. Returns weather dict.
     """
     # Nearby requests share conditions, never another caller's coordinates or label.
-    location = {"latitude": lat, "longitude": lon, "city": city or "Current Location"}
+    label = (city or "").strip()
+    automatic = not label or label.casefold() == "current location"
+    if automatic:
+        label = _nearest_city(lat, lon)
+    location = {
+        "latitude": lat,
+        "longitude": lon,
+        "city": label or "Current location",
+        "city_is_approximate": automatic and bool(label),
+    }
     now = datetime.now(timezone.utc)
     # Check cache within ~0.05 degrees (approx 5km) and not expired
     cached = (
@@ -87,23 +148,6 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
         wcode = current.get("weather_code")
         cond_text = weather_code_to_text(wcode)
 
-        # Store in cache
-        expires = now + timedelta(minutes=30)
-        cache_entry = WeatherCache(
-            latitude=round(lat, 2),
-            longitude=round(lon, 2),
-            temperature=temp,
-            humidity=humidity,
-            apparent_temperature=apparent_temp,
-            weather_code=wcode,
-            condition_text=cond_text,
-            fetched_at=now,
-            expires_at=expires,
-        )
-        db.session.add(cache_entry)
-        db.session.commit()
-        return {**cache_entry.to_dict(), **location}
-
     except Exception:
         # Fallback to expired cache if available
         stale = (
@@ -119,9 +163,7 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
 
         # Graceful default weather
         return {
-            "latitude": lat,
-            "longitude": lon,
-            "city": city or "Local Weather",
+            **location,
             "temperature": 27.0,
             "humidity": 55.0,
             "apparent_temperature": 28.0,
@@ -131,6 +173,27 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
             "expires_at": (now + timedelta(minutes=15)).isoformat(),
             "is_fallback": True,
         }
+
+    entry = WeatherCache(
+        latitude=round(lat, 2),
+        longitude=round(lon, 2),
+        temperature=temp,
+        humidity=humidity,
+        apparent_temperature=apparent_temp,
+        weather_code=wcode,
+        condition_text=cond_text,
+        fetched_at=now,
+        expires_at=now + timedelta(minutes=30),
+    )
+    # Serialize before commit so cache failure cannot discard a live reading.
+    weather = {**entry.to_dict(), **location}
+    try:
+        db.session.add(entry)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.warning("Weather cache write failed. Serving the live reading.")
+    return weather
 
 
 def calculate_weather_hydration_guidance(

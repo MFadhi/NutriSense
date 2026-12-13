@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -37,7 +37,7 @@ const DIET_FILTERS = [
 ];
 
 export default function Recipes() {
-  const { pantry, auth, addMissingToShopping, toast } = useApp();
+  const { auth, addMissingToShopping, loadGrocery, setAuthModalOpen, toast } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -64,6 +64,7 @@ export default function Recipes() {
   const [dietFilter, setDietFilter] = useState("all");
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [loadingDiscovery, setLoadingDiscovery] = useState(true);
+  const discoveryRequest = useRef(0);
 
   // Load Section A: Pantry Recommendations
   const fetchPantryRecommendations = useCallback(async () => {
@@ -99,6 +100,8 @@ export default function Recipes() {
 
   // Load Section C: Explore All Recipes
   const fetchDiscoveredRecipes = useCallback(async () => {
+    const request = ++discoveryRequest.current;
+    setLoadingDiscovery(true);
     try {
       const res = await RecipesAPI.getRecipes({
         search: searchQuery,
@@ -106,24 +109,19 @@ export default function Recipes() {
         diet: dietFilter,
         only_favorites: onlyFavorites,
       });
-      setDiscoveredRecipes(res || []);
+      if (request === discoveryRequest.current) setDiscoveredRecipes(res || []);
     } catch (err) {
-      console.warn("Failed to load recipes:", err);
+      if (request === discoveryRequest.current) toast("Couldn't refresh your recipes.");
     } finally {
-      setLoadingDiscovery(false);
+      if (request === discoveryRequest.current) setLoadingDiscovery(false);
     }
-  }, [searchQuery, mealFilter, dietFilter, onlyFavorites]);
+  }, [searchQuery, mealFilter, dietFilter, onlyFavorites, toast]);
 
   // Load data on mount / auth change
   useEffect(() => {
     fetchPantryRecommendations();
     fetchLabRecommendations();
   }, [fetchPantryRecommendations, fetchLabRecommendations]);
-
-  // When pantry inventory changes, automatically refresh pantry recommendations!
-  useEffect(() => {
-    fetchPantryRecommendations();
-  }, [pantry, fetchPantryRecommendations]);
 
   useEffect(() => {
     fetchDiscoveredRecipes();
@@ -139,30 +137,35 @@ export default function Recipes() {
     }
   }, [location.state, location.pathname, navigate]);
 
-  const handleFavoriteToggle = async (recipeId, currentFavState) => {
+  const updateFavorite = (recipeId, isFavorite) => {
+    const update = (list) =>
+      list.map((r) => (r.id === recipeId ? { ...r, is_favorite: isFavorite } : r));
+    setPantryRecipes(update);
+    setLabData((prev) => ({ ...prev, recipes: update(prev.recipes) }));
+    setDiscoveredRecipes(update);
+    if (onlyFavorites) fetchDiscoveredRecipes();
+  };
+
+  const handleFavoriteToggle = async (recipeId) => {
     if (auth.isAuthenticated) {
       try {
         const res = await RecipesAPI.toggleRecipeFavorite(recipeId);
         toast(res.is_favorite ? "Saved to favorites" : "Removed from favorites");
-        // Update local state across all sections
-        const updateFav = (list) =>
-          list.map((r) => (r.id === recipeId ? { ...r, is_favorite: res.is_favorite } : r));
-        setPantryRecipes(updateFav);
-        setLabData((prev) => ({ ...prev, recipes: updateFav(prev.recipes) }));
-        setDiscoveredRecipes(updateFav);
+        updateFavorite(recipeId, res.is_favorite);
       } catch (err) {
         toast("Failed to update favorite");
       }
     } else {
-      toast("Please sign in to save favorite recipes");
+      setAuthModalOpen(true);
     }
   };
 
   const handleAddMissingToGrocery = async (recipe) => {
     if (auth.isAuthenticated) {
       try {
-        await RecipesAPI.addMissingRecipeToGrocery(recipe.id);
-        toast(`Added missing ingredients for ${recipe.name} to shopping list`);
+        const saved = await RecipesAPI.addMissingRecipeToGrocery(recipe.id);
+        await loadGrocery();
+        toast(saved.message);
       } catch (err) {
         toast("Failed to add to shopping list");
       }
@@ -179,13 +182,19 @@ export default function Recipes() {
     <div className="space-y-10">
       <PageHeader
         title="Recipe Recommendations"
-        subtitle="Intelligent recipe matching powered by your kitchen pantry inventory and confirmed clinical laboratory reports."
-      />
+        subtitle={auth.isAuthenticated
+          ? "Recipes based on your pantry and confirmed laboratory results."
+          : "Sign in to save favorites and get suggestions based on your pantry and lab results."}
+      >
+        {!auth.isAuthenticated && (
+          <button className="btn btn-primary btn-sm" onClick={() => setAuthModalOpen(true)}>Sign in</button>
+        )}
+      </PageHeader>
 
       {/* =================================================================== */}
       {/* SECTION A: BASED ON YOUR PANTRY */}
       {/* =================================================================== */}
-      <section className="space-y-4">
+      {auth.isAuthenticated && <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
           <div className="flex items-center gap-2">
             <span className="grid h-8 w-8 place-items-center rounded-xl bg-leaf-100 text-leaf-700">
@@ -247,7 +256,7 @@ export default function Recipes() {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleFavoriteToggle(r.id, r.is_favorite);
+                        handleFavoriteToggle(r.id);
                       }}
                       className={`col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-full transition-colors ${
                         r.is_favorite ? "bg-red-500 text-white" : "bg-white text-mist hover:bg-leaf-100 hover:text-leaf-700"
@@ -326,12 +335,12 @@ export default function Recipes() {
             })}
           </div>
         )}
-      </section>
+      </section>}
 
       {/* =================================================================== */}
       {/* SECTION B: BASED ON YOUR LAB REPORTS */}
       {/* =================================================================== */}
-      <section className="space-y-4 rounded-2xl border border-leaf-200 bg-leaf-50/40 p-5">
+      {auth.isAuthenticated && <section className="space-y-4 rounded-2xl border border-leaf-200 bg-leaf-50/40 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-leaf-200/80 pb-3">
           <div className="flex items-center gap-2.5">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-leaf-200 text-leaf-800">
@@ -400,7 +409,7 @@ export default function Recipes() {
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleFavoriteToggle(r.id, r.is_favorite);
+                      handleFavoriteToggle(r.id);
                     }}
                     className={`col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-full transition-colors ${
                       r.is_favorite ? "bg-red-500 text-white" : "bg-white text-mist hover:bg-leaf-100 hover:text-leaf-700"
@@ -454,7 +463,7 @@ export default function Recipes() {
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
       {/* =================================================================== */}
       {/* SECTION C: EXPLORE ALL RECIPES */}
@@ -522,7 +531,7 @@ export default function Recipes() {
 
           {/* Favorites toggle */}
           <button
-            onClick={() => setOnlyFavorites((prev) => !prev)}
+            onClick={() => auth.isAuthenticated ? setOnlyFavorites((prev) => !prev) : setAuthModalOpen(true)}
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-all ${
               onlyFavorites
                 ? "border-red-400 bg-red-500 text-white shadow-sm"
@@ -556,7 +565,7 @@ export default function Recipes() {
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleFavoriteToggle(r.id, r.is_favorite);
+                      handleFavoriteToggle(r.id);
                     }}
                     className={`col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-full transition-colors ${
                       r.is_favorite ? "bg-red-500 text-white" : "bg-white text-mist hover:bg-leaf-100 hover:text-leaf-700"
@@ -617,15 +626,10 @@ export default function Recipes() {
         <RecipeModal
           recipe={selectedRecipe}
           onClose={() => setSelectedRecipe(null)}
-          onFavoriteToggle={(id, fav) => {
-            const update = (list) =>
-              list.map((r) => (r.id === id ? { ...r, is_favorite: fav } : r));
-            setPantryRecipes(update);
-            setLabData((prev) => ({ ...prev, recipes: update(prev.recipes) }));
-            setDiscoveredRecipes(update);
-          }}
+          onFavoriteToggle={updateFavorite}
           onPantryUpdated={() => {
             fetchPantryRecommendations();
+            fetchLabRecommendations();
             fetchDiscoveredRecipes();
           }}
         />

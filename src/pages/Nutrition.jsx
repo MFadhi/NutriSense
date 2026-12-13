@@ -7,7 +7,7 @@ import AddFoodModal from "../components/AddFoodModal";
 import { Card, ChartTooltip, EmptyState, Modal, PageHeader, ProgressBar, Ring, SectionTitle, Thumb, fmt } from "../components/ui";
 import { MEAL_TYPES, MEAL_LABEL } from "../data/foods";
 import { WEEKLY } from "../data/extras";
-import { localToday, nowUtcIso } from "../utils/date";
+import { localToday } from "../utils/date";
 import * as LogsAPI from "../api/logs";
 
 const suggestedMeal = () => {
@@ -102,7 +102,7 @@ function MealSection({ meal, onAdd, onEdit, onDelete }) {
 }
 
 export default function Nutrition() {
-  const { totals, targets, diary, diaryDate, resolveFood, removeDiaryItem, addDiaryItem, loadDiaryForDate, auth, toast } = useApp();
+  const { totals, targets, diary, diaryDate, weeklyIntake, resolveFood, removeDiaryItem, addDiaryItem, loadDiaryForDate, auth, toast } = useApp();
   const location = useLocation();
   const [modal, setModal] = useState({ open: false, meal: suggestedMeal(), focus: null });
 
@@ -174,7 +174,7 @@ export default function Nutrition() {
     };
 
     // Remove item right away
-    await removeDiaryItem(meal, it.id);
+    if (!await removeDiaryItem(meal, it.id)) return;
 
     // Setup 5-second undo timer
     const timerId = setTimeout(() => {
@@ -192,22 +192,25 @@ export default function Nutrition() {
     if (auth?.isAuthenticated && rawLog) {
       try {
         await LogsAPI.createLog({
-          food_id: rawLog.food_id || null,
-          food_name: rawLog.food_name || food.name,
+          food_id: rawLog.food_id,
+          food_name: rawLog.food_name,
           meal: rawLog.meal,
-          logged_at: nowUtcIso(),
-          log_date: undoState.date,
-          quantity: rawLog.quantity || it.servings || 1,
-          portion_label: rawLog.portion_label || "serving",
-          portion_grams: rawLog.portion_grams || 100,
+          logged_at: rawLog.logged_at,
+          log_date: rawLog.log_date,
+          quantity: rawLog.quantity,
+          portion_label: rawLog.portion_label,
+          portion_grams: rawLog.portion_grams,
+          kcal: rawLog.kcal,
+          protein_g: rawLog.protein_g,
+          carbs_g: rawLog.carbs_g,
+          fat_g: rawLog.fat_g,
+          fibre_g: rawLog.fibre_g,
+          ...(rawLog.food_id && rawLog.portion_label === "g" ? { grams: 1 } : {}),
         });
         await loadDiaryForDate(localToday());
         toast(`Restored ${food.name}`);
-      } catch {
-        // Fallback local re-add
-        if (undoState.date !== localToday()) return;
-        addDiaryItem(meal, it, it.servings || 1);
-        toast(`Restored ${food.name}`);
+      } catch (err) {
+        toast(err.message || "Could not restore this diary entry.");
       }
     } else {
       addDiaryItem(meal, it, it.servings || 1);
@@ -232,7 +235,7 @@ export default function Nutrition() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="My Nutrition" subtitle="Track today's meals, macros and weekly trends — synced with NutriLens.">
+      <PageHeader title="My Nutrition" subtitle="Track today's meals, macros and weekly trends — in NutriSense.">
         <span className="btn btn-outline btn-sm pointer-events-none min-h-[44px]">
           <CalendarDays size={14} /> {new Date().toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" })}
         </span>
@@ -354,7 +357,7 @@ export default function Nutrition() {
             <SectionTitle title="Weekly intake" subtitle="Calories per day" />
             <div className="mt-2 h-[190px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={WEEKLY} margin={{ top: 8, right: 0, left: -22, bottom: 0 }}>
+                <BarChart data={auth.isAuthenticated ? weeklyIntake : WEEKLY} margin={{ top: 8, right: 0, left: -22, bottom: 0 }}>
                   <CartesianGrid vertical={false} stroke="#e0ead9" strokeDasharray="4 6" />
                   <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: "#78909c", fontSize: 10, fontWeight: 700 }} dy={6} />
                   <YAxis tickLine={false} axisLine={false} tick={{ fill: "#b3c4ad", fontSize: 9, fontWeight: 700 }} domain={[0, 2400]} />

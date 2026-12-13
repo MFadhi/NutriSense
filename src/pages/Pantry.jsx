@@ -154,7 +154,7 @@ export default function Pantry() {
     setModalOpen(true);
   };
 
-  const save = () => {
+  const save = async () => {
     if (!form.name.trim()) return;
     const payload = {
       name: form.name.trim(),
@@ -168,10 +168,10 @@ export default function Pantry() {
     };
 
     if (editing) {
-      updateIngredient(editing, payload);
+      if (await updateIngredient(editing, payload) === false) return;
       toast("Ingredient updated");
     } else {
-      addIngredient(payload);
+      if (await addIngredient(payload) === false) return;
     }
     setModalOpen(false);
   };
@@ -183,10 +183,10 @@ export default function Pantry() {
     updateIngredient(item.id, { qty: next, quantity: next });
   };
 
-  const handleConsumeSubmit = () => {
+  const handleConsumeSubmit = async () => {
     if (!consumeItem) return;
     const amt = consumeAmount ? parseFloat(consumeAmount) : null;
-    consumeIngredient(consumeItem.id, amt);
+    if (await consumeIngredient(consumeItem.id, amt) === false) return;
     setConsumeItem(null);
     setConsumeAmount("");
   };
@@ -420,7 +420,8 @@ export default function Pantry() {
                         ...f,
                         name: s.name,
                         category: s.category || f.category,
-                        food_id: s.id,
+                        // Suggestions use local slugs, not database IDs.
+                        food_id: null,
                       }))
                     }
                     className="rounded-lg bg-leaf-100 px-2 py-0.5 text-xs font-bold text-leaf-800 transition hover:bg-leaf-200"

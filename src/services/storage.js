@@ -1,14 +1,13 @@
-/**
- * LocalStorage service layer for NutriSense.
- */
-export const LS_PREFIX = "nutrisense_";
+// Only guest data belongs in persistent browser storage. The previous shared
+// keys have no reliable owner and must never be imported into a user's account.
+export const GUEST_PREFIX = "nutrisense_guest_";
 
-export function resetAppData() {
+export function resetGuestData() {
   try {
     Object.keys(localStorage)
-      .filter((k) => k.startsWith(LS_PREFIX) || k.startsWith("nutrilens_"))
-      .forEach((k) => localStorage.removeItem(k));
+      .filter((key) => key.startsWith(GUEST_PREFIX))
+      .forEach((key) => localStorage.removeItem(key));
   } catch {
-    /* ignore */
+    // Browser storage may be disabled.
   }
 }

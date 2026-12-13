@@ -5,7 +5,7 @@ import {
   BellRing,
   ChevronDown,
   ChefHat,
-  CloudSun,
+  MapPin,
   Droplets,
   FileText,
   LogIn,
@@ -20,13 +20,11 @@ import {
 import { useApp } from "../context/AppContext";
 import { FOODS } from "../data/foods";
 import { RECIPES } from "../data/recipes";
-import { getCurrentWeather } from "../api/weather";
 import { NAV } from "./Sidebar";
 import { Thumb } from "./ui";
 import AuthModal from "./AuthModal";
 
 const NOTIF_ICONS = { droplets: Droplets, chef: ChefHat, file: FileText };
-const WEATHER_REFRESH_MS = 30 * 60 * 1000;
 
 function useOutside(ref, onClose) {
   useEffect(() => {
@@ -41,58 +39,12 @@ function useOutside(ref, onClose) {
 export default function Topbar({ onMenu }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { profile, notifications, unreadCount, markAllRead, resetDemo, auth, authModalOpen, setAuthModalOpen, logout } = useApp();
+  const { profile, weather, notifications, unreadCount, markAllRead, auth, authModalOpen, setAuthModalOpen, logout } = useApp();
 
   const [q, setQ] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [weatherLabel, setWeatherLabel] = useState("Finding local weather…");
-
-  useEffect(() => {
-    const geolocation = navigator.geolocation;
-    if (!geolocation) {
-      setWeatherLabel("Location unavailable");
-      return;
-    }
-
-    let active = true;
-    const refreshWeather = () => {
-      geolocation.getCurrentPosition(
-        async ({ coords }) => {
-          if (!active) return;
-          try {
-            const weather = await getCurrentWeather(
-              coords.latitude,
-              coords.longitude,
-              "Current Location",
-            );
-            if (!active) return;
-            if (weather.is_fallback || !Number.isFinite(weather.temperature)) {
-              setWeatherLabel("Weather unavailable");
-              return;
-            }
-            const temperature = Math.round(weather.temperature);
-            setWeatherLabel(`${temperature}°C · ${weather.is_stale ? "Last reported locally" : "Current location"}`);
-          } catch {
-            if (active) setWeatherLabel("Weather unavailable");
-          }
-        },
-        (error) => {
-          if (!active) return;
-          setWeatherLabel(error.code === 1 ? "Location permission denied" : "Location unavailable");
-        },
-        { timeout: 10000, maximumAge: 60000 },
-      );
-    };
-
-    refreshWeather();
-    const refreshTimer = window.setInterval(refreshWeather, WEATHER_REFRESH_MS);
-    return () => {
-      active = false;
-      window.clearInterval(refreshTimer);
-    };
-  }, []);
 
   const searchRef = useRef(null);
   const notifRef = useRef(null);
@@ -198,13 +150,19 @@ export default function Topbar({ onMenu }) {
         </div>
 
         <div className="ml-auto flex items-center gap-1.5 sm:ml-0 sm:gap-2">
-          {/* Weather chip */}
           <button
-            onClick={() => navigate("/weather")}
-            className="hidden items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold text-leaf-700 shadow-sm transition-all hover:border-leaf-300 hover:bg-leaf-75 md:flex"
+            onClick={() => {
+              if (weather.error && weather.city) weather.refresh();
+              navigate("/weather");
+            }}
+            title={weather.error || [weather.city, weather.label, weather.data?.weather?.condition_text].filter(Boolean).join(" · ")}
+            className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-line bg-white px-2 py-1 text-left text-xs font-bold text-leaf-800 shadow-sm hover:border-leaf-300 hover:bg-leaf-75 sm:px-3"
           >
-            <CloudSun size={15} className="text-leaf-500" />
-            <span aria-live="polite">{weatherLabel}</span>
+            <MapPin size={15} className="shrink-0 text-leaf-600" />
+            <span aria-live="polite" className="grid max-w-[30vw] sm:max-w-40">
+              {weather.city && <span className="truncate">{weather.city}</span>}
+              <span className={weather.city ? "text-[11px] text-mist" : ""}>{weather.label}</span>
+            </span>
           </button>
 
           {/* Notifications */}
@@ -308,7 +266,7 @@ export default function Topbar({ onMenu }) {
         </div>
       </div>
 
-      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      {authModalOpen && <AuthModal open onClose={() => setAuthModalOpen(false)} />}
     </header>
   );
 }

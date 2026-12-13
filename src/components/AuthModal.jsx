@@ -3,7 +3,6 @@ import { Lock, Mail, User, Eye, EyeOff, LogIn, UserPlus, CheckCircle2, ShieldChe
 import { Modal } from "./ui";
 import { useApp } from "../context/AppContext";
 import { login as apiLogin, register as apiRegister } from "../api/auth";
-import { setAccessToken, setRefreshToken } from "../auth/tokenStore";
 
 const DIET_OPTIONS = [
   { id: "veg", label: "Vegetarian" },
@@ -24,17 +23,30 @@ export default function AuthModal({ open, onClose }) {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [diet, setDiet] = useState("veg");
+  const [fieldsUnlocked, setFieldsUnlocked] = useState(false);
 
   const resetForm = () => {
     setError("");
     setEmail("");
     setPassword("");
     setName("");
+    setShowPassword(false);
+    setFieldsUnlocked(false);
+  };
+
+  const handleClose = () => {
+    resetForm();
+    onClose();
   };
 
   const handleSwitchTab = (newTab) => {
     setTab(newTab);
-    setError("");
+    resetForm();
+  };
+
+  const unlockField = (e) => {
+    e.currentTarget.readOnly = false;
+    if (!fieldsUnlocked) setFieldsUnlocked(true);
   };
 
   const handleSubmit = async (e) => {
@@ -55,19 +67,13 @@ export default function AuthModal({ open, onClose }) {
     try {
       if (tab === "login") {
         const res = await apiLogin(email.trim(), password);
-        // Put tokens in memory/sessionStorage BEFORE calling login() so the
-        // getMe() fetch inside login() can use them.
-        setAccessToken(res.access_token);
-        setRefreshToken(res.refresh_token);
         await login(res.access_token, res.refresh_token, res.user);
         toast(`Welcome back, ${res.user.email.split("@")[0]}!`);
         resetForm();
         onClose();
       } else {
-        await apiRegister(email.trim(), password, diet);
+        await apiRegister(email.trim(), password, diet, name.trim());
         const loginRes = await apiLogin(email.trim(), password);
-        setAccessToken(loginRes.access_token);
-        setRefreshToken(loginRes.refresh_token);
         await login(loginRes.access_token, loginRes.refresh_token, loginRes.user);
         toast("Account created successfully!");
         resetForm();
@@ -82,7 +88,7 @@ export default function AuthModal({ open, onClose }) {
         msg.toLowerCase().includes("network error") ||
         err?.code === "network_error"
       ) {
-        setError("Backend server is not running at localhost:5001. Start it with 'flask run' or use guest mode.");
+        setError("Could not reach NutriSense. Check your connection and try again.");
       } else {
         setError(msg || "An error occurred. Please try again.");
       }
@@ -92,15 +98,7 @@ export default function AuthModal({ open, onClose }) {
   };
 
   const handleGuestSignIn = () => {
-    const guestUser = {
-      id: 1,
-      email: email || "user@nutrisense.app",
-      name: name || (email ? email.split("@")[0] : "NutriSense User"),
-      diet,
-    };
-    // Guest mode — tokens are fake, API calls will fail gracefully (local fallback)
-    login("guest-session-token", "guest-session-refresh", guestUser);
-    toast("Signed in with guest mode!");
+    toast("Continuing as a guest on this device.");
     resetForm();
     onClose();
   };
@@ -108,7 +106,7 @@ export default function AuthModal({ open, onClose }) {
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       title={tab === "login" ? "Welcome to NutriSense" : "Create NutriSense Account"}
       subtitle={
         tab === "login"
@@ -146,7 +144,7 @@ export default function AuthModal({ open, onClose }) {
       {error && (
         <div className="mb-4 rounded-2xl border border-red-200 bg-red-50/90 p-3.5 text-xs font-semibold text-red-600">
           <p className="leading-relaxed">{error}</p>
-          {error.includes("not running") && (
+          {error.includes("reach NutriSense") && (
             <button
               type="button"
               onClick={handleGuestSignIn}
@@ -158,7 +156,7 @@ export default function AuthModal({ open, onClose }) {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form key={tab} onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
         {tab === "register" && (
           <div>
             <label className="mb-1.5 block text-xs font-extrabold text-ink">
@@ -171,7 +169,13 @@ export default function AuthModal({ open, onClose }) {
               />
               <input
                 type="text"
+                name="auth_display_name"
+                autoComplete="off"
+                readOnly={!fieldsUnlocked}
+                onFocus={unlockField}
+                onPointerDown={unlockField}
                 placeholder="e.g. Alex Morgan"
+                maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="input h-11 !pl-10"
@@ -191,6 +195,11 @@ export default function AuthModal({ open, onClose }) {
             />
             <input
               type="email"
+              name="auth_user_email"
+              autoComplete="off"
+              readOnly={!fieldsUnlocked}
+              onFocus={unlockField}
+              onPointerDown={unlockField}
               required
               placeholder="you@example.com"
               value={email}
@@ -211,6 +220,11 @@ export default function AuthModal({ open, onClose }) {
             />
             <input
               type={showPassword ? "text" : "password"}
+              name="auth_user_secret"
+              autoComplete="new-password"
+              readOnly={!fieldsUnlocked}
+              onFocus={unlockField}
+              onPointerDown={unlockField}
               required
               minLength={8}
               placeholder="Minimum 8 characters"

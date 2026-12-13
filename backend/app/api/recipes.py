@@ -17,9 +17,9 @@ from ..services.recipe_service import (
 recipes_bp = Blueprint("recipes", __name__)
 
 
-@recipes_bp.before_app_request
+@recipes_bp.before_request
 def ensure_recipes_seeded():
-    """Seeds curated recipes on first call if table is empty."""
+    """Seeds curated recipes on first recipe/grocery-generation request if table is empty."""
     try:
         seed_recipes_if_needed()
     except Exception:

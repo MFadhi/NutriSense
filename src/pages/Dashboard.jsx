@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
@@ -17,16 +16,13 @@ import {
   Quote,
   UtensilsCrossed,
   Wheat,
-  Wind,
+  Thermometer,
   RotateCcw,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { Card, ChartTooltip, ProgressBar, Ring, SectionTitle, Thumb, fmt } from "../components/ui";
 import { IMAGES, MEAL_TYPES } from "../data/foods";
 import { HEALTH_TIPS, QUOTES, WEEKLY } from "../data/extras";
-import { WEATHER } from "../services/weather";
-import { getDailyDashboard, getWeeklyDashboard } from "../api/dashboard";
-import { getWeatherRecommendations } from "../api/weather";
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -42,79 +38,23 @@ const MACRO_META = [
 const QUICK_ACTIONS = [
   { to: "/nutrition",    icon: UtensilsCrossed, label: "Log Meals",        desc: "Track daily intake" },
   { to: "/meal-planner", icon: CalendarDays,    label: "Meal Planner",     desc: "Personalized nutrition plan" },
-  { to: "/lab-reports",  icon: FileUp,          label: "Upload Lab Report", desc: "Get nutrition insights" },
+  { to: "/lab-reports",  icon: FileUp,          label: "Enter Lab Results", desc: "Get nutrition insights" },
   { to: "/pantry",       icon: PackagePlus,     label: "Add Pantry Items",  desc: "Track ingredients" },
   { to: "/recipes",      icon: ChefHat,         label: "Explore Recipes",    desc: "Cook from your pantry" },
 ];
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { profile, totals, targets, water, addWater, resetWater, diary, diaryDate, resolveFood, auth } = useApp();
+  const {
+    profile, totals: displayTotals, targets: displayTargets, water: displayWater,
+    addWater, resetWater, diary, resolveFood, auth, weeklyIntake, weather,
+  } = useApp();
+  const reading = weather.data?.weather;
+  const hydration = weather.data?.hydration;
+  const weatherSummary = [weather.city, weather.label].filter(Boolean).join(" · ");
 
-  /* API data */
-  const [dailyData, setDailyData]   = useState(null);
-  const [weeklyData, setWeeklyData] = useState(null);
-  const [liveWeather, setLiveWeather] = useState(null);
-
-  const isAuthenticated = auth?.isAuthenticated;
-
-  useEffect(() => {
-    getWeatherRecommendations().then(setLiveWeather).catch(() => {});
-  }, []);
-
-  // Load API data when authenticated
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    getWeeklyDashboard(diaryDate, 7)
-      .then(setWeeklyData)
-      .catch(() => setWeeklyData(null));
-  }, [isAuthenticated, diaryDate]);
-
-  // Reload daily when diary changes (after a log entry)
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    let active = true;
-    getDailyDashboard(diaryDate)
-      .then((data) => { if (active) setDailyData(data); })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [totals, isAuthenticated, diaryDate]);
-
-  /* Decide which values to display */
-  const displayTargets = isAuthenticated && dailyData?.targets
-    ? {
-        calories: dailyData.targets.kcal,
-        protein: dailyData.targets.protein_g,
-        carbs: dailyData.targets.carbs_g,
-        fat: dailyData.targets.fat_g,
-        water: dailyData.targets.water_ml,
-      }
-    : targets;
-
-  const displayTotals = isAuthenticated && dailyData?.date === diaryDate && dailyData.consumed
-    ? {
-        calories: dailyData.consumed.kcal,
-        protein: dailyData.consumed.protein_g,
-        carbs: dailyData.consumed.carbs_g,
-        fat: dailyData.consumed.fat_g,
-        count: Object.values(dailyData.meals || {}).reduce((s, m) => s + (m.entries || []).length, 0),
-      }
-    : totals;
-
-  const displayWater = water;
-
-  const displayWaterGoal = isAuthenticated && dailyData?.water
-    ? dailyData.water.goal_ml
-    : (displayTargets.water || 2500);
-
-  /* Weekly chart data */
-  const chartData = weeklyData?.days
-    ? weeklyData.days.map((d) => ({
-        day: new Date(d.date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }),
-        calories: d.kcal,
-      }))
-    : WEEKLY;
-
+  const displayWaterGoal = displayTargets.water || 2500;
+  const chartData = auth.isAuthenticated ? weeklyIntake : WEEKLY;
   const remaining  = Math.max(0, displayTargets.calories - displayTotals.calories);
   const dateStr    = new Date().toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "long" });
   const quote      = QUOTES[new Date().getDate() % QUOTES.length];
@@ -143,7 +83,7 @@ export default function Dashboard() {
               <Droplets size={11} className="mr-1 inline -translate-y-px" /> {(displayWater / 1000).toFixed(1)} / {(displayWaterGoal / 1000).toFixed(1)} L water
             </span>
             <span className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-white backdrop-blur">
-              {WEATHER.temp}°C · {WEATHER.condition}
+              {weatherSummary}
             </span>
           </div>
         </div>
@@ -253,29 +193,32 @@ export default function Dashboard() {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-[11px] font-extrabold tracking-[0.12em] text-mist uppercase">
-                Weather intelligence · {liveWeather?.weather?.city || WEATHER.city}
+                Weather · {weather.city || (weather.loading ? "Finding location…" : "Choose city")}
               </p>
-              <div className="mt-2 flex items-start gap-1.5">
-                <span className="font-display text-6xl leading-none font-semibold tracking-tight text-ink">
-                  {Math.round(liveWeather?.weather?.temperature ?? WEATHER.temp)}°
-                </span>
-                <span className="mt-1 text-base font-bold text-mist">C</span>
-              </div>
-              <p className="mt-1.5 text-sm font-bold text-ink">
-                {liveWeather?.weather?.condition_text || WEATHER.condition} · feels{" "}
-                {Math.round(liveWeather?.weather?.apparent_temperature ?? liveWeather?.weather?.temperature ?? WEATHER.feelsLike)}°C
-              </p>
+              {reading ? (
+                <>
+                  <p className="mt-2 font-display text-5xl font-semibold tracking-tight text-ink">
+                    {Math.round(reading.temperature)}°C
+                  </p>
+                  <p className="mt-1.5 text-sm font-bold text-ink">
+                    {reading.condition_text}{reading.is_stale && " · Last available reading"}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-2 text-sm font-bold text-ink">
+                  {weather.loading ? "Checking weather…" : weather.error}
+                </p>
+              )}
             </div>
             <div className="grid h-16 w-16 place-items-center rounded-2xl bg-leaf-100 text-leaf-500">
               <CloudSun size={34} strokeWidth={1.8} />
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {reading && <div className="mt-4 grid grid-cols-3 gap-2">
             {[
-              { label: "Humidity",     value: `${Math.round(liveWeather?.weather?.humidity ?? WEATHER.humidity)}%`, icon: Droplets },
-              { label: "Wind",         value: `${WEATHER.wind} km/h`,           icon: Wind },
-              { label: "UV index",     value: `${WEATHER.uvIndex} · ${WEATHER.uv}`, icon: Lightbulb },
-              { label: "Water target", value: `${(displayWaterGoal/1000).toFixed(1)} L`, icon: Droplet },
+              { label: "Humidity", value: `${Math.round(reading.humidity)}%`, icon: Droplets },
+              { label: "Feels like", value: `${Math.round(reading.apparent_temperature ?? reading.temperature)}°C`, icon: Thermometer },
+              { label: "Water target", value: `${((hydration?.suggested_total_ml ?? displayWaterGoal) / 1000).toFixed(2)} L`, icon: Droplet },
             ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="rounded-xl border border-line bg-leaf-50 px-3 py-2.5">
                 <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide text-mist uppercase">
@@ -284,15 +227,17 @@ export default function Dashboard() {
                 <p className="mt-0.5 text-sm font-extrabold text-ink">{value}</p>
               </div>
             ))}
-          </div>
-          <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-leaf-100 px-3.5 py-3">
-            <Quote size={15} className="mt-0.5 shrink-0 text-leaf-600" />
-            <p className="text-[13px] leading-relaxed font-semibold text-leaf-800">
-              {liveWeather?.hydration?.explanation || `It's ${WEATHER.temp}°C today! Stay hydrated and include water-rich fruits in your meals.`}
-            </p>
-          </div>
-          <span className="absolute right-5 bottom-5 hidden items-center gap-1 text-[11px] font-extrabold text-leaf-600 sm:flex">
-            Full insights <ArrowRight size={12} />
+          </div>}
+          {hydration?.explanation && (
+            <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-leaf-100 px-3.5 py-3">
+              <Quote size={15} className="mt-0.5 shrink-0 text-leaf-600" />
+              <p className="text-[13px] leading-relaxed font-semibold text-leaf-800">
+                {hydration.explanation}
+              </p>
+            </div>
+          )}
+          <span className="mt-3 flex items-center justify-end gap-1 text-[11px] font-extrabold text-leaf-600">
+            {reading ? "Full insights" : "Weather settings"} <ArrowRight size={12} />
           </span>
         </Card>
       </div>
@@ -308,7 +253,7 @@ export default function Dashboard() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {MEAL_TYPES.map((meal) => {
             const mealKey = meal.id === "snack" ? "snacks" : meal.id;
-            const data  = totals.perMeal[mealKey] || { calories: 0, count: 0 };
+            const data  = displayTotals.perMeal[mealKey] || { calories: 0, count: 0 };
             const items = diary[mealKey] || [];
             return (
               <Card key={meal.id} hover className="cursor-pointer overflow-hidden" onClick={() => navigate("/nutrition")}>

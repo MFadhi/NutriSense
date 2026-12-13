@@ -1,103 +1,85 @@
-/**
- * src/api/client.js — Base fetch wrapper for the NutriLens API.
- *
- * Features:
- *  - Base URL from VITE_API_URL env var (defaults to localhost:5000/api/v1)
- *  - Attaches Authorization header from in-memory access token
- *  - Normalises error shape from {"error":{"code","message","details"}}
- *  - 401 → tries one refresh using the refresh token, then signs out
- *  - 8-second request timeout via AbortController
- *  - Network errors surfaced as {code: 'network_error', message: '...'}
- */
-
 import { getAccessToken, getRefreshToken, setAccessToken, clearTokens } from '../auth/tokenStore';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:5001/api/v1';
 const TIMEOUT_MS = 8000;
+let pendingRefresh;
 
-/** Dispatched globally so AuthContext can react and sign the user out. */
-function dispatchSignOut() {
-  window.dispatchEvent(new CustomEvent('nutrilens:signout'));
-}
-
-/** One attempt to exchange the refresh token for a new access token. */
-async function tryRefresh() {
-  const rt = getRefreshToken();
-  if (!rt) return false;
-  try {
-    const res = await fetch(`${BASE}/auth/refresh`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${rt}` },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) return false;
-    const data = await res.json();
-    if (data.access_token) {
-      setAccessToken(data.access_token);
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
+// A refresh token identifies a single login, even if the same person logs back in.
+// Never retry an old write with another session's credentials.
+function assertSession(session) {
+  if (session !== getRefreshToken()) {
+    throw { code: 'session_changed', message: 'The signed-in account has changed.' };
   }
 }
 
-/**
- * Core request function.
- * @param {string} path   - e.g. '/foods?q=paneer'
- * @param {object} opts   - standard fetch options (method, body, headers …)
- * @param {boolean} retry - internal flag to prevent infinite refresh loop
- */
+function expireSession(session) {
+  assertSession(session);
+  clearTokens();
+  window.dispatchEvent(new CustomEvent('nutrilens:signout'));
+  throw { code: 'unauthorized', message: 'Session expired. Please sign in again.' };
+}
+
+export async function refreshSession() {
+  const session = getRefreshToken();
+  if (!session) return;
+  if (pendingRefresh?.session === session) return pendingRefresh.promise;
+  const promise = (async () => {
+    const res = await fetch(`${BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${session}` },
+      signal: AbortSignal.timeout(60000),
+    });
+    if ([401, 422].includes(res.status)) expireSession(session);
+    if (!res.ok) throw new Error('Unable to refresh the session. Please try again.');
+    const data = await res.json();
+    assertSession(session);
+    if (!data.access_token) expireSession(session);
+    setAccessToken(data.access_token);
+  })();
+  pendingRefresh = { session, promise };
+  try {
+    await promise;
+  } finally {
+    if (pendingRefresh?.promise === promise) pendingRefresh = null;
+  }
+}
+
 export async function request(path, opts = {}, retry = true) {
   const { timeoutMs = TIMEOUT_MS, ...fetchOptions } = opts;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
+  const session = getRefreshToken();
   const headers = new Headers(fetchOptions.headers);
   if (!(fetchOptions.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   const token = getAccessToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const isLogin = path === '/auth/login' || path === '/auth/register';
+  if (token && !isLogin) headers.set('Authorization', `Bearer ${token}`);
 
   let res;
   try {
     res = await fetch(`${BASE}${path}`, {
       ...fetchOptions,
+      cache: 'no-store',
       headers,
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    clearTimeout(timer);
-    if (err.name === 'AbortError') {
+    if (err.name === 'AbortError' || err.name === 'TimeoutError') {
       throw { code: 'timeout', message: 'Request timed out. Please try again.' };
     }
     throw { code: 'network_error', message: 'Network error — check your connection.' };
-  } finally {
-    clearTimeout(timer);
+  }
+  assertSession(session);
+  if (res.status === 401 && session && !isLogin) {
+    if (!retry) expireSession(session);
+    if (token === getAccessToken()) await refreshSession();
+    assertSession(session);
+    return request(path, opts, false);
   }
 
-  // 401 → try refresh once
-  if (res.status === 401 && retry) {
-    const refreshed = await tryRefresh();
-    if (refreshed) {
-      return request(path, opts, false); // retry with new token
-    }
-    clearTokens();
-    dispatchSignOut();
-    throw { code: 'unauthorized', message: 'Session expired. Please sign in again.' };
-  }
-
-  // Parse JSON (even for errors)
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    data = {};
-  }
-
+  const data = await res.json().catch(() => ({}));
+  assertSession(session);
   if (!res.ok) {
-    // Normalise backend error envelope
     const err = data?.error || {};
     throw {
       code: err.code || `http_${res.status}`,
@@ -106,12 +88,11 @@ export async function request(path, opts = {}, retry = true) {
       status: res.status,
     };
   }
-
   return data;
 }
 
 export const get  = (path, opts) => request(path, { method: 'GET', ...opts });
-export const post = (path, body, opts) => request(path, { method: 'POST',  body: JSON.stringify(body), ...opts });
-export const put  = (path, body, opts) => request(path, { method: 'PUT',   body: JSON.stringify(body), ...opts });
+export const post = (path, body, opts) => request(path, { method: 'POST', body: JSON.stringify(body), ...opts });
+export const put  = (path, body, opts) => request(path, { method: 'PUT', body: JSON.stringify(body), ...opts });
 export const patch = (path, body, opts) => request(path, { method: 'PATCH', body: JSON.stringify(body), ...opts });
 export const del  = (path, opts) => request(path, { method: 'DELETE', ...opts });

@@ -1,5 +1,6 @@
 import random
 from typing import Dict, List, Any, Optional
+from sqlalchemy.orm import joinedload, selectinload
 from ..extensions import db
 from ..models import Food, FoodCategory, Portion, User, UserProfile, LabResult
 from ..services.targets import calculate_targets, is_profile_complete
@@ -62,6 +63,8 @@ class MealPlannerEngine:
 
         # Retrieve relevant lab insights for personalization
         self.lab_insights = self._get_user_lab_insights()
+        self._eligible_foods_cache: Optional[List[Food]] = None
+        self._food_groups_cache: Optional[Dict[str, List[Food]]] = None
 
     def _get_user_lab_insights(self) -> dict:
         """
@@ -105,9 +108,15 @@ class MealPlannerEngine:
     def _get_eligible_foods(self) -> List[Food]:
         """
         Queries sample foods filtered strictly by user diet, allergy avoidance,
-        and avoided tags.
+        and avoided tags. Eager-loads categories and portions to avoid N+1 queries.
         """
-        query = Food.query.filter_by(is_sample=True)
+        if self._eligible_foods_cache is not None:
+            return self._eligible_foods_cache
+
+        query = Food.query.options(
+            joinedload(Food.category),
+            selectinload(Food.portions),
+        ).filter_by(is_sample=True)
 
         diet_hierarchy = {
             "vegan": ["vegan"],
@@ -135,12 +144,16 @@ class MealPlannerEngine:
 
             safe_foods.append(f)
 
+        self._eligible_foods_cache = safe_foods
         return safe_foods
 
     def _classify_foods_by_meal(self, safe_foods: List[Food]) -> Dict[str, List[Food]]:
         """
         Groups safe foods into categories suitable for breakfast, lunch, snack, and dinner.
         """
+        if self._food_groups_cache is not None:
+            return self._food_groups_cache
+
         breakfast_cats = {"breakfast", "tiffin", "breads", "grains"}
         main_cats = {"mains", "dals", "veg_dishes", "breads", "staples", "egg_meat_fish"}
         snack_cats = {"fruits", "snacks", "drinks", "salads", "nuts_seeds", "dairy"}
@@ -169,6 +182,7 @@ class MealPlannerEngine:
             if not groups[k]:
                 groups[k] = safe_foods
 
+        self._food_groups_cache = groups
         return groups
 
     def generate_meal(
@@ -204,10 +218,8 @@ class MealPlannerEngine:
         if kcal_100g <= 0:
             kcal_100g = 150.0
 
-        # Try to find a defined household portion
-        default_portion = Portion.query.filter_by(food_id=selected_food.id, is_default=True).first()
-        if not default_portion:
-            default_portion = Portion.query.filter_by(food_id=selected_food.id).first()
+        # Use preloaded household portion (avoiding per-meal DB round-trips)
+        default_portion = selected_food.default_portion()
 
         portion_grams = float(default_portion.grams) if default_portion else 100.0
         portion_label = default_portion.label if default_portion else "100g"

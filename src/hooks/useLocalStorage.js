@@ -1,23 +1,27 @@
 import { useEffect, useState } from "react";
+import { GUEST_PREFIX } from "../services/storage";
 
-/** React state that persists to localStorage (frontend-only demo persistence). */
-export function useLocalStorage(key, initialValue) {
+// The parent is keyed by login. Signed-in state lives in memory and is
+// hydrated from the authenticated API on every new session.
+export function useGuestStorage(isGuest, name, initialValue) {
+  const key = GUEST_PREFIX + name;
   const [value, setValue] = useState(() => {
+    if (!isGuest) return initialValue;
     try {
-      const raw = localStorage.getItem(key);
-      return raw != null ? JSON.parse(raw) : initialValue;
+      return JSON.parse(localStorage.getItem(key)) ?? initialValue;
     } catch {
       return initialValue;
     }
   });
 
   useEffect(() => {
+    if (!isGuest) return;
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch {
-      /* storage full or unavailable — ignore in demo */
+      // Guest mode can still run in memory.
     }
-  }, [key, value]);
+  }, [isGuest, key, value]);
 
   return [value, setValue];
 }

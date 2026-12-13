@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
+from ..errors import error_response
 from ..models import UserProfile
 from ..services.weather_service import (
     get_or_fetch_weather,
@@ -12,26 +13,33 @@ from ..services.targets import calculate_targets
 weather_bp = Blueprint("weather", __name__)
 
 
+def _coordinates():
+    if "lat" not in request.args and "lon" not in request.args:
+        return 18.5204, 73.8567  # Legacy default city, Pune
+    lat = request.args.get("lat", type=float)
+    lon = request.args.get("lon", type=float)
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def _invalid_coordinates():
+    return error_response(
+        "invalid_coordinates",
+        "Provide latitude between -90 and 90 and longitude between -180 and 180.",
+    )
+
+
 @weather_bp.route("/weather/current", methods=["GET"])
 def get_current_weather():
     """
     Returns current weather data. Does not strictly require authentication so the app
     or widgets can display public weather safely.
     """
-    try:
-        lat = float(request.args.get("lat", 18.5204))  # Default Pune, India
-        lon = float(request.args.get("lon", 73.8567))
-    except (ValueError, TypeError):
-        return jsonify({
-            "error": {
-                "code": "invalid_coordinates",
-                "message": "Latitude and longitude must be valid floating point numbers.",
-                "details": {},
-            }
-        }), 400
-
-    city = request.args.get("city")
-    data = get_or_fetch_weather(lat, lon, city)
+    coords = _coordinates()
+    if coords is None:
+        return _invalid_coordinates()
+    data = get_or_fetch_weather(*coords, city=request.args.get("city"))
     return jsonify(data), 200
 
 
@@ -42,20 +50,10 @@ def get_weather_recommendations():
     Combines weather conditions with the user's hydration targets and dietary preferences
     to produce personalized weather-aware nutrition and fluid recommendations.
     """
-    try:
-        lat = float(request.args.get("lat", 18.5204))
-        lon = float(request.args.get("lon", 73.8567))
-    except (ValueError, TypeError):
-        return jsonify({
-            "error": {
-                "code": "invalid_coordinates",
-                "message": "Latitude and longitude must be valid floating point numbers.",
-                "details": {},
-            }
-        }), 400
-
-    city = request.args.get("city")
-    weather = get_or_fetch_weather(lat, lon, city)
+    coords = _coordinates()
+    if coords is None:
+        return _invalid_coordinates()
+    weather = get_or_fetch_weather(*coords, city=request.args.get("city"))
 
     temp = weather.get("temperature", 25.0)
     humidity = weather.get("humidity", 50.0)

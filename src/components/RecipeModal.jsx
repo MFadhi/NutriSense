@@ -25,7 +25,7 @@ export default function RecipeModal({
   onFavoriteToggle,
   onPantryUpdated,
 }) {
-  const { pantry, loadPantry, addMissingToShopping, auth, toast } = useApp();
+  const { pantry, loadPantry, loadGrocery, addMissingToShopping, auth, toast, setAuthModalOpen } = useApp();
 
   const [servings, setServings] = useState(() => (recipe?.servings ? Number(recipe.servings) : 2));
   const [isFavorite, setIsFavorite] = useState(() => !!recipe?.is_favorite);
@@ -80,20 +80,18 @@ export default function RecipeModal({
   const matchPct = ingredients.length > 0 ? Math.round((availableCount / ingredients.length) * 100) : 100;
 
   const handleFavoriteToggle = async () => {
-    setIsFavorite((prev) => !prev);
-    if (auth.isAuthenticated) {
-      try {
-        const res = await RecipesAPI.toggleRecipeFavorite(recipe.id);
-        setIsFavorite(res.is_favorite);
-        toast(res.is_favorite ? "Saved to favorite recipes" : "Removed from favorites");
-        if (onFavoriteToggle) onFavoriteToggle(recipe.id, res.is_favorite);
-        return;
-      } catch (err) {
-        setIsFavorite((prev) => !prev);
-        toast("Failed to update favorite");
-      }
-    } else {
-      toast(!isFavorite ? "Saved to favorites" : "Removed from favorites");
+    if (!auth.isAuthenticated) {
+      onClose();
+      setAuthModalOpen(true);
+      return;
+    }
+    try {
+      const res = await RecipesAPI.toggleRecipeFavorite(recipe.id);
+      setIsFavorite(res.is_favorite);
+      toast(res.is_favorite ? "Saved to favorite recipes" : "Removed from favorites");
+      onFavoriteToggle?.(recipe.id, res.is_favorite);
+    } catch (err) {
+      toast("Failed to update favorite");
     }
   };
 
@@ -101,8 +99,9 @@ export default function RecipeModal({
     setAddingGrocery(true);
     try {
       if (auth.isAuthenticated) {
-        await RecipesAPI.addMissingRecipeToGrocery(recipe.id, servings);
-        toast(`Added missing ingredients to shopping list`);
+        const saved = await RecipesAPI.addMissingRecipeToGrocery(recipe.id, servings);
+        await loadGrocery();
+        toast(saved.message);
       } else {
         addMissingToShopping(
           missingIngredients.map((m) => ({

@@ -80,11 +80,26 @@ function ClassificationBadge({ classification }) {
 }
 
 export default function LabReports() {
+  const { auth, setAuthModalOpen } = useApp();
+  if (!auth.isAuthenticated) {
+    return (
+      <PageHeader title="Lab Reports" subtitle="Sign in to record lab values and view your personal recommendations.">
+        <button className="btn btn-primary btn-sm" onClick={() => setAuthModalOpen(true)}>Sign in</button>
+      </PageHeader>
+    );
+  }
+  return <AccountLabReports />;
+}
+
+function AccountLabReports() {
   const { toast } = useApp();
 
   const [activeTab, setActiveTab] = useState("overview");
   const [consentGranted, setConsentGranted] = useState(false);
   const [loadingConsent, setLoadingConsent] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const reloadResults = () => setRevision((current) => current + 1);
 
   // Data states
   const [reports, setReports] = useState([]);
@@ -102,30 +117,15 @@ export default function LabReports() {
   const [selectedParam, setSelectedParam] = useState("fasting_blood_glucose");
 
   const checkConsentStatus = async () => {
+    setLoadingConsent(true);
+    setLoadError(null);
     try {
       const res = await getConsent();
       setConsentGranted(Boolean(res?.consented));
     } catch {
-      setConsentGranted(false);
+      setLoadError("Couldn't check your consent status.");
     } finally {
       setLoadingConsent(false);
-    }
-  };
-
-  const loadAllData = async () => {
-    try {
-      const [reps, resList, hist, ins] = await Promise.all([
-        listReports().catch(() => []),
-        listResults().catch(() => []),
-        getResultsHistory().catch(() => ({})),
-        getInsights().catch(() => null),
-      ]);
-      setReports(Array.isArray(reps) ? reps : []);
-      setResults(Array.isArray(resList) ? resList : []);
-      setHistory(hist || {});
-      setInsightsData(ins);
-    } catch {
-      // ignore
     }
   };
 
@@ -134,17 +134,29 @@ export default function LabReports() {
   }, []);
 
   useEffect(() => {
-    if (consentGranted) {
-      loadAllData();
-    }
-  }, [consentGranted]);
+    if (!consentGranted) return;
+    let cancelled = false;
+    setLoadError(null);
+    const refresh = async (fetchData, saveData) => {
+      try {
+        const data = await fetchData();
+        if (!cancelled) saveData(data);
+      } catch {
+        if (!cancelled) setLoadError("Couldn't refresh all of your lab records. Some values may be out of date.");
+      }
+    };
+    refresh(listReports, setReports);
+    refresh(listResults, setResults);
+    refresh(getResultsHistory, setHistory);
+    refresh(getInsights, setInsightsData);
+    return () => { cancelled = true; };
+  }, [consentGranted, revision]);
 
   const handleGrantConsent = async () => {
     try {
       await setConsent(true);
       setConsentGranted(true);
-      toast("Laboratory data consent granted. Storage encrypted with AES-256-GCM.");
-      loadAllData();
+      toast("Laboratory data consent granted.");
     } catch (err) {
       toast(err?.message || "Failed to save consent.");
     }
@@ -155,6 +167,14 @@ export default function LabReports() {
       try {
         await withdrawConsent();
         setConsentGranted(false);
+        setLoadError(null);
+        setReports([]);
+        setResults([]);
+        setHistory({});
+        setInsightsData(null);
+        setManualValues({});
+        setManualNotes("");
+        setActiveTab("overview");
         toast("Laboratory consent withdrawn.");
       } catch (err) {
         toast(err?.message || "Failed to withdraw consent.");
@@ -189,7 +209,7 @@ export default function LabReports() {
       toast(`Saved ${items.length} laboratory parameter(s).`);
       setManualValues({});
       setManualNotes("");
-      loadAllData();
+      reloadResults();
       setActiveTab("overview");
     } catch (err) {
       toast(err?.message || "Failed to save results.");
@@ -203,7 +223,7 @@ export default function LabReports() {
       try {
         await deleteResult(id);
         toast("Result deleted.");
-        loadAllData();
+        reloadResults();
       } catch (err) {
         toast(err?.message || "Failed to delete.");
       }
@@ -215,7 +235,7 @@ export default function LabReports() {
       try {
         await deleteReport(id);
         toast("Report deleted.");
-        loadAllData();
+        reloadResults();
       } catch (err) {
         toast(err?.message || "Failed to delete report.");
       }
@@ -246,16 +266,21 @@ export default function LabReports() {
         )}
       </PageHeader>
 
-      {!consentGranted ? (
+      {loadError && (
+        <Card className="flex items-center justify-between gap-3 p-5 text-sm" role="alert">
+          {loadError}
+          <button className="btn btn-outline btn-sm" onClick={consentGranted ? reloadResults : checkConsentStatus}>Retry</button>
+        </Card>
+      )}
+      {!consentGranted ? !loadError && (
         <Card className="border-leaf-300 bg-leaf-50/60 p-7 text-center">
           <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-leaf-500 text-white shadow-lg shadow-leaf-500/25">
             <ShieldCheck size={28} />
           </div>
           <h2 className="text-xl font-bold text-ink">Personal Health Data Consent</h2>
           <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-mist">
-            NutriSense provides personalized nutrition guidance based on your clinical laboratory results.
-            All laboratory data is <span className="font-semibold text-ink">encrypted at rest with AES-256-GCM</span>,
-            strictly isolated to your account, and never shared with third parties or medical insurers.
+            NutriSense saves lab results to your account and uses them to suggest foods.
+            Numeric results are encrypted at rest. Withdrawing consent stops new entries and keeps your saved records.
           </p>
           <div className="mt-6 flex justify-center gap-3">
             <button onClick={handleGrantConsent} className="btn btn-primary px-6 shadow-md shadow-leaf-500/20">

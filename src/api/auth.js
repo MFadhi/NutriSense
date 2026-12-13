@@ -5,10 +5,10 @@ import { mockAuth } from './mock/mockAdapter';
 const isMock = import.meta.env.VITE_USE_MOCK === 'true';
 
 export const login = (email, password) =>
-  isMock ? mockAuth.login(email, password) : post('/auth/login', { email, password });
+  isMock ? mockAuth.login(email, password) : post('/auth/login', { email, password }, { timeoutMs: 60000 });
 
-export const register = (email, password, diet_type) =>
-  isMock ? mockAuth.register(email, password, diet_type) : post('/auth/register', { email, password, diet_type });
+export const register = (email, password, diet_type, display_name) =>
+  isMock ? mockAuth.register(email, password, diet_type) : post('/auth/register', { email, password, diet_type, display_name }, { timeoutMs: 60000 });
 
 export const refresh = () =>
   isMock ? mockAuth.refresh() : post('/auth/refresh', {});

@@ -3,7 +3,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { Lock, Mail, Eye, EyeOff, UserPlus, CheckCircle2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { register as apiRegister, login as apiLogin } from "../api/auth";
-import { setAccessToken, setRefreshToken } from "./tokenStore";
 
 const DIET_OPTIONS = [
   { id: "veg", label: "Vegetarian" },
@@ -22,6 +21,12 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [fieldsUnlocked, setFieldsUnlocked] = useState(false);
+
+  const unlockField = (e) => {
+    e.currentTarget.readOnly = false;
+    if (!fieldsUnlocked) setFieldsUnlocked(true);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -40,8 +45,6 @@ export default function Register() {
     try {
       await apiRegister(email.trim(), password, diet);
       const loginRes = await apiLogin(email.trim(), password);
-      setAccessToken(loginRes.access_token);
-      setRefreshToken(loginRes.refresh_token);
       await login(loginRes.access_token, loginRes.refresh_token, loginRes.user);
       toast("Account created successfully!");
       navigate("/", { replace: true });
@@ -54,7 +57,7 @@ export default function Register() {
         msg.toLowerCase().includes("network error") ||
         err?.code === "network_error"
       ) {
-        setError("Backend server is not running at localhost:5001. Start it with 'cd backend && flask run'.");
+        setError("Could not reach NutriSense. Check your connection and try again.");
       } else {
         setError(msg || "Registration failed. Try again.");
       }
@@ -77,13 +80,18 @@ export default function Register() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-extrabold text-ink">Email Address</label>
             <div className="relative">
               <Mail size={16} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mist" />
               <input
                 type="email"
+                name="auth_user_email"
+                autoComplete="off"
+                readOnly={!fieldsUnlocked}
+                onFocus={unlockField}
+                onPointerDown={unlockField}
                 required
                 placeholder="you@example.com"
                 value={email}
@@ -99,6 +107,11 @@ export default function Register() {
               <Lock size={16} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mist" />
               <input
                 type={showPassword ? "text" : "password"}
+                name="auth_user_secret"
+                autoComplete="new-password"
+                readOnly={!fieldsUnlocked}
+                onFocus={unlockField}
+                onPointerDown={unlockField}
                 required
                 minLength={8}
                 placeholder="Minimum 8 characters"

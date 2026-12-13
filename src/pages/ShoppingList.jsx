@@ -69,15 +69,16 @@ export default function ShoppingList() {
     return map;
   }, [shopping]);
 
-  const add = () => {
+  const add = async () => {
     if (!name.trim()) return;
-    addShoppingItem({
+    const saved = await addShoppingItem({
       name: name.trim(),
       category: cat,
       qty: confirmQty ? `${qty} ${unit}`.trim() : "1 unit",
       unit,
       source: "Manual entry",
     });
+    if (saved === false) return;
     setName("");
     setQty("1");
     setUnit("pcs");

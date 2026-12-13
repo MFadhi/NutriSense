@@ -1,28 +1,25 @@
-import { useEffect, useState, useCallback } from "react";
+import { useState } from "react";
 import {
   AlertCircle,
-  BellRing,
   ChefHat,
   CloudSun,
   Droplets,
   FileText,
   Flame,
   Loader2,
+  LogOut,
   RotateCcw,
   Save,
   Scale,
-  ShieldAlert,
   Target,
   User,
   Utensils,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { Badge, Card, PageHeader, SectionTitle, Toggle } from "../components/ui";
-import { getMe, updateMe } from "../api/me";
-import { getDailyDashboard } from "../api/dashboard";
+import { updateMe } from "../api/me";
 import { localToday } from "../utils/date";
 
-const DIET_OPTIONS = ["Vegetarian", "Vegan", "Non-vegetarian", "Eggetarian"];
 const GOAL_OPTIONS = ["maintain", "lose", "gain"];
 const GOAL_LABELS = {
   maintain: "Maintain weight",
@@ -47,161 +44,55 @@ const PREF_ROWS = [
 ];
 
 export default function Settings() {
-  const { profile, setProfile, targets, setTargets, prefs, setPrefs, toast, resetDemo, shopping, pantry, totals, auth } = useApp();
-  const isAuthenticated = auth?.isAuthenticated;
-
-  const [loading, setLoading] = useState(false);
+  const {
+    profile, setProfile, apiProfileToLocal, targets, missingFields, prefs, savePreference,
+    savingPreference, toast, resetDemo, shopping, pantry, totals, auth,
+  } = useApp();
+  const isAuthenticated = auth.isAuthenticated;
+  const saved = profile._api || {};
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
-  const [missingFields, setMissingFields] = useState([]);
-
-  // Form states matching API
-  const [heightCm, setHeightCm] = useState(profile.height || 170);
-  const [weightKg, setWeightKg] = useState(profile.weight || 65);
-  const [activityLevel, setActivityLevel] = useState("moderately_active");
-  const [dietType, setDietType] = useState("veg");
-  const [goal, setGoal] = useState("maintain");
-  const [sex, setSex] = useState("other");
-  const [dob, setDob] = useState("1995-01-01");
-  const [email, setEmail] = useState(profile.email || "");
-
-  // Fetch from API
-  const fetchSettings = useCallback(async () => {
-    if (!isAuthenticated) return;
-    setLoading(true);
-    setError(null);
-    setMissingFields([]);
-
-    try {
-      const meData = await getMe();
-      if (meData) {
-        setEmail(meData.email || "");
-        const p = meData.profile || {};
-        if (p.height_cm) setHeightCm(p.height_cm);
-        if (p.weight_kg) setWeightKg(p.weight_kg);
-        if (p.activity_level) {
-          const act = p.activity_level === "moderate" ? "moderately_active"
-            : p.activity_level === "light" ? "lightly_active"
-            : p.activity_level === "active" ? "very_active"
-            : p.activity_level;
-          setActivityLevel(act);
-        }
-        if (p.diet_type) setDietType(p.diet_type);
-        if (p.goal) setGoal(p.goal);
-        if (p.gender || p.sex) setSex(p.gender || p.sex);
-        if (p.age) {
-          const y = new Date().getFullYear() - p.age;
-          setDob(`${y}-01-01`);
-        } else if (p.dob) {
-          setDob(p.dob);
-        }
-      }
-
-      // Try fetching dashboard daily to see calculated targets or missing fields
-      try {
-        const daily = await getDailyDashboard(localToday());
-        if (daily?.targets) {
-          setTargets({
-            calories: daily.targets.kcal || 2000,
-            protein: daily.targets.protein_g || 100,
-            carbs: daily.targets.carbs_g || 250,
-            fat: daily.targets.fat_g || 65,
-            water: daily.targets.water_ml || 2500,
-          });
-        }
-      } catch (dashErr) {
-        if (dashErr.code === "profile_incomplete" || dashErr.status === 409) {
-          setMissingFields(dashErr.details?.missing_fields || ["profile fields"]);
-        }
-      }
-    } catch (err) {
-      setError(err?.message || "Failed to load profile.");
-    } finally {
-      setLoading(false);
-    }
-  }, [isAuthenticated, setTargets]);
-
-  useEffect(() => {
-    fetchSettings();
-  }, [fetchSettings]);
+  const [displayName, setDisplayName] = useState(saved.display_name || "");
+  const [heightCm, setHeightCm] = useState(profile.height);
+  const [weightKg, setWeightKg] = useState(profile.weight);
+  const [activityLevel, setActivityLevel] = useState(saved.activity_level || "moderately_active");
+  const [dietType, setDietType] = useState(saved.diet_type || "veg");
+  const [goal, setGoal] = useState(saved.goal || "maintain");
+  const [sex, setSex] = useState(saved.gender || "other");
+  const [dob, setDob] = useState(saved.dob || "");
 
   const handleSaveProfile = async (e) => {
-    e?.preventDefault();
+    e.preventDefault();
     setSaving(true);
     setError(null);
-
-    let calculatedAge;
-    if (dob) {
-      const birth = new Date(dob);
-      if (!isNaN(birth.getTime())) {
-        const today = new Date();
-        calculatedAge = today.getFullYear() - birth.getFullYear();
-        const m = today.getMonth() - birth.getMonth();
-        if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
-          calculatedAge--;
-        }
-      }
-    }
-
     const payload = {
-      height_cm: Number(heightCm) || undefined,
-      weight_kg: Number(weightKg) || undefined,
+      display_name: displayName.trim(),
+      height_cm: Number(heightCm),
+      weight_kg: Number(weightKg),
       activity_level: activityLevel,
       diet_type: dietType,
       goal,
       gender: sex,
-      sex,
-      age: calculatedAge,
-      dob: dob || undefined,
+      // Leave legacy age-only profiles untouched until a date is supplied.
+      dob: dob || (saved.dob ? null : undefined),
+      ...(saved.dob && !dob ? { age: null } : {}),
     };
 
-    if (isAuthenticated) {
-      try {
-        await updateMe(payload);
-        toast("Profile updated successfully!");
-        setMissingFields([]);
-        // Re-fetch targets
-        try {
-          const daily = await getDailyDashboard(localToday());
-          if (daily?.targets) {
-            setTargets({
-              calories: daily.targets.kcal || 2000,
-              protein: daily.targets.protein_g || 100,
-              carbs: daily.targets.carbs_g || 250,
-              fat: daily.targets.fat_g || 65,
-              water: daily.targets.water_ml || 2500,
-            });
-          }
-        } catch (dashErr) {
-          if (dashErr.code === "profile_incomplete" || dashErr.status === 409) {
-            setMissingFields(dashErr.details?.missing_fields || []);
-          }
-        }
-      } catch (err) {
-        if (err.code === "profile_incomplete" || err.status === 409) {
-          setMissingFields(err.details?.missing_fields || []);
-          toast("Please fill all required profile fields.");
-        } else {
-          setError(err?.message || "Failed to save profile.");
-        }
-      } finally {
-        setSaving(false);
-      }
-    } else {
-      // Local demo mode save
-      setProfile((prev) => ({
-        ...prev,
-        height: Number(heightCm),
-        weight: Number(weightKg),
-      }));
+    try {
+      const result = isAuthenticated
+        ? await updateMe(payload)
+        : { profile: payload };
+      setProfile(apiProfileToLocal(result.profile, profile.email));
+      toast(isAuthenticated ? "Profile saved to your account." : "Guest profile saved on this device.");
+    } catch (err) {
+      setError(err?.message || "Failed to save profile.");
+    } finally {
       setSaving(false);
-      toast("Profile updated (local)");
     }
   };
 
   const bmi = weightKg / ((heightCm / 100) ** 2);
   const bmiLabel = bmi < 18.5 ? "Underweight" : bmi < 25 ? "Healthy" : bmi < 30 ? "Overweight" : "Obese";
-  const macroKcal = Math.round(targets.protein * 4 + targets.carbs * 4 + targets.fat * 9);
 
   return (
     <div className="space-y-5">
@@ -224,17 +115,9 @@ export default function Settings() {
       {error && (
         <div className="flex items-center justify-between rounded-2xl border border-red-200 bg-red-50 p-4 text-xs font-semibold text-red-600">
           <span>{error}</span>
-          <button onClick={fetchSettings} className="btn btn-xs btn-outline min-h-[36px]">
-            Retry
-          </button>
         </div>
       )}
 
-      {loading ? (
-        <div className="flex min-h-[300px] items-center justify-center">
-          <Loader2 size={28} className="animate-spin text-leaf-500" />
-        </div>
-      ) : (
         <div className="grid gap-4 xl:grid-cols-2">
           {/* Profile Card */}
           <Card className="p-5">
@@ -245,16 +128,21 @@ export default function Settings() {
             />
 
             <form onSubmit={handleSaveProfile} className="mt-4 space-y-4">
+              <label className="block">
+                <span className="label">Display name</span>
+                <input className="input" maxLength={100} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+              </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="label">Account Email</label>
-                  <input className="input bg-slate-50 text-mist" value={email} disabled />
+                  <input className="input bg-slate-50 text-mist" value={profile.email} disabled />
                 </div>
                 <div>
                   <label className="label">Date of Birth</label>
                   <input
                     type="date"
-                    className={`input ${missingFields.includes("dob") ? "border-amber-400 bg-amber-50/50" : ""}`}
+                    max={localToday()}
+                    className={`input ${missingFields.includes("age") ? "border-amber-400 bg-amber-50/50" : ""}`}
                     value={dob}
                     onChange={(e) => setDob(e.target.value)}
                   />
@@ -262,7 +150,7 @@ export default function Settings() {
                 <div>
                   <label className="label">Biological Sex</label>
                   <select
-                    className={`input ${missingFields.includes("sex") ? "border-amber-400 bg-amber-50/50" : ""}`}
+                    className={`input ${missingFields.includes("gender") ? "border-amber-400 bg-amber-50/50" : ""}`}
                     value={sex}
                     onChange={(e) => setSex(e.target.value)}
                   >
@@ -421,7 +309,7 @@ export default function Settings() {
                     <p className="text-[13.5px] font-extrabold text-ink">{label}</p>
                     <p className="text-[11.5px] font-medium text-mist">{desc}</p>
                   </div>
-                  <Toggle checked={prefs[key]} onChange={(v) => setPrefs((pr) => ({ ...pr, [key]: v }))} />
+                  <Toggle label={label} disabled={savingPreference} checked={prefs[key]} onChange={(v) => savePreference(key, v)} />
                 </li>
               ))}
             </ul>
@@ -431,12 +319,14 @@ export default function Settings() {
           <Card className="p-5">
             <SectionTitle title="Data & Storage" subtitle="Manage your application data and local storage" />
             <div className="mt-4 space-y-3 text-[12.5px] font-medium leading-relaxed text-mist">
-              <p>Everything you log is synced with your NutriLens account.</p>
+              <p>{isAuthenticated
+                ? `Your records are saved to ${profile.email}. Signing out keeps them in your account.`
+                : "Guest data stays in this browser. Sign in to save new records to your account."}</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {[
                   { label: "Pantry items", value: pantry.length },
                   { label: "List items", value: shopping.length },
-                  { label: "Bought", value: shopping.filter((s) => s.purchased).length },
+                  { label: "Bought", value: shopping.filter((s) => s.purchased || s.is_purchased).length },
                   { label: "Diary entries", value: totals.count },
                 ].map((s) => (
                   <div key={s.label} className="rounded-xl bg-leaf-75 px-3 py-2.5 text-center">
@@ -448,12 +338,12 @@ export default function Settings() {
             </div>
             <div className="mt-4 flex flex-wrap gap-2.5">
               <button className="btn btn-danger btn-sm min-h-[44px]" onClick={resetDemo}>
-                <RotateCcw size={14} /> Clear stored data
+                {isAuthenticated ? <LogOut size={14} /> : <RotateCcw size={14} />}
+                {isAuthenticated ? "Sign out" : "Clear guest data"}
               </button>
             </div>
           </Card>
         </div>
-      )}
     </div>
   );
 }

@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CloudSun,
   Droplets,
@@ -11,7 +10,6 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { Badge, Card, PageHeader, Ring, SectionTitle } from "../components/ui";
-import { getWeatherRecommendations } from "../api/weather";
 
 const POPULAR_CITIES = [
   { name: "Pune", lat: 18.5204, lon: 73.8567 },
@@ -24,66 +22,8 @@ const POPULAR_CITIES = [
 ];
 
 export default function Weather() {
-  const { water, targets, addWater, sessionRestored } = useApp();
-
-  const [selectedLocation, setSelectedLocation] = useState(null);
-  const [weatherData, setWeatherData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const requestId = useRef(0);
-  const city = selectedLocation?.name;
-
-  const fetchWeather = useCallback(async (location) => {
-    const id = ++requestId.current;
-    setSelectedLocation(location);
-    setWeatherData(null);
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getWeatherRecommendations(location.lat, location.lon, location.name);
-      if (id !== requestId.current) return;
-      if (data.weather?.is_fallback || !Number.isFinite(data.weather?.temperature)) {
-        throw new Error("Current conditions are unavailable for this location.");
-      }
-      setWeatherData(data);
-    } catch (err) {
-      if (id === requestId.current) setError(err?.message || "Failed to load live weather.");
-    } finally {
-      if (id === requestId.current) setLoading(false);
-    }
-  }, []);
-
-  const useCurrentLocation = useCallback(() => {
-    const id = ++requestId.current;
-    setSelectedLocation(null);
-    setWeatherData(null);
-    setLoading(true);
-    setError(null);
-    const locationUnavailable = () => {
-      if (id !== requestId.current) return;
-      setError("Allow location access or choose a city to see climate-based recommendations.");
-      setLoading(false);
-    };
-    if (!navigator.geolocation) {
-      locationUnavailable();
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        if (id !== requestId.current) return;
-        fetchWeather({ name: "Current location", lat: coords.latitude, lon: coords.longitude });
-      },
-      locationUnavailable,
-      { timeout: 10000, maximumAge: 60000 },
-    );
-  }, [fetchWeather]);
-
-  useEffect(() => {
-    if (!sessionRestored) return;
-    useCurrentLocation();
-    return () => { requestId.current += 1; };
-  }, [sessionRestored, useCurrentLocation]);
-
+  const { water, targets, addWater, weather } = useApp();
+  const { city, data: weatherData, selectedCity, loading, error, selectCity, refresh } = weather;
   const currentW = weatherData?.weather;
   const hydration = weatherData?.hydration;
   const foodSuggestions = weatherData?.food_suggestions || [];
@@ -102,7 +42,7 @@ export default function Weather() {
         <div className="flex items-center gap-2">
           {city && <Badge color="blue"><MapPin size={11} className="mr-1 inline" /> {city}</Badge>}
           <button
-            onClick={() => selectedLocation ? fetchWeather(selectedLocation) : useCurrentLocation()}
+            onClick={refresh}
             className="icon-btn"
             disabled={loading}
             title="Refresh weather"
@@ -115,15 +55,15 @@ export default function Weather() {
       {/* City Switcher */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-bold text-mist">Quick Location:</span>
-        <button onClick={useCurrentLocation} className="btn btn-outline btn-xs">
+        <button onClick={() => selectCity(null)} className="btn btn-outline btn-xs">
           <MapPin size={12} /> Use my location
         </button>
         {POPULAR_CITIES.map((c) => (
           <button
             key={c.name}
-            onClick={() => fetchWeather(c)}
+            onClick={() => selectCity(c)}
             className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-              city === c.name
+              selectedCity?.name === c.name
                 ? "bg-leaf-500 text-white shadow-xs"
                 : "border border-line bg-white text-mist hover:bg-leaf-50 hover:text-ink"
             }`}
@@ -132,6 +72,11 @@ export default function Weather() {
           </button>
         ))}
       </div>
+
+      <p className="text-xs text-mist">
+        Weather by <a className="underline" href="https://open-meteo.com/">Open-Meteo</a>.
+        Nearby cities from <a className="underline" href="https://www.geonames.org/">GeoNames</a>.
+      </p>
 
       {loading && !weatherData ? (
         <Card className="flex min-h-[300px] items-center justify-center p-8">
@@ -142,10 +87,10 @@ export default function Weather() {
         </Card>
       ) : error ? (
         <Card className="border-red-200 bg-red-50/50 p-6 text-center text-xs text-red-600">
-          <p className="font-bold">Weather service unavailable</p>
+          <p className="font-bold">{city ? "Weather update delayed" : "Choose a location"}</p>
           <p className="mt-1">{error}</p>
           <button
-            onClick={() => selectedLocation ? fetchWeather(selectedLocation) : useCurrentLocation()}
+            onClick={refresh}
             className="btn btn-outline btn-xs mt-3 text-red-700"
           >
             Retry
@@ -162,7 +107,7 @@ export default function Weather() {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <p className="text-[11px] font-extrabold tracking-wider text-mist uppercase">
-                      {currentW?.condition_text || "Clear"} · {city}
+                      {currentW?.condition_text || "Weather"} · {city}
                     </p>
                     <div className="mt-2 flex items-start">
                       <span className="font-display text-7xl font-bold tracking-tight text-ink">
@@ -207,6 +152,7 @@ export default function Weather() {
 
             {/* Weather-Aware Hydration Card */}
             <Card className="p-6 lg:col-span-5">
+              {!hydration && <p className="mb-2 text-xs text-mist">Showing your usual water target while recommendations reload.</p>}
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-ink">Hydration Guidance</h3>

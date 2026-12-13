@@ -15,3 +15,11 @@ export const getWater = async (date) => {
 
 export const deleteWater = (id) =>
   isMock ? mockWater.deleteWater(id) : del(`/water/${id}`);
+
+export const clearWaterForDate = async (date) => {
+  if (isMock) {
+    const entries = await mockWater.getWater(date);
+    return Promise.all(entries.map(({ id }) => mockWater.deleteWater(id)));
+  }
+  return del(`/water?date=${date}`);
+};

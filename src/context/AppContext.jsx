@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { FOODS } from "../data/foods";
-import { RECIPES } from "../data/recipes";
 import { DEFAULT_PANTRY } from "../data/pantry";
 import {
   DEFAULT_PROFILE,
@@ -17,9 +16,11 @@ import {
   DEFAULT_DIARY,
   DEFAULT_NOTIFICATIONS,
 } from "../data/defaults";
-import { useLocalStorage } from "../hooks/useLocalStorage";
-import { resetAppData } from "../services/storage";
-import { getAccessToken, setAccessToken, setRefreshToken, clearTokens, hasSession, getRefreshToken } from "../auth/tokenStore";
+import { useGuestStorage } from "../hooks/useLocalStorage";
+import { resetGuestData } from "../services/storage";
+import { useWeather } from "../hooks/useWeather";
+import { useAccountSession } from "../auth/useAccountSession";
+import { getDailyDashboard, getWeeklyDashboard } from "../api/dashboard";
 import * as AuthAPI from "../api/auth";
 import * as LogsAPI from "../api/logs";
 import * as WaterAPI from "../api/water";
@@ -50,13 +51,13 @@ export function guessCategory(name) {
  * Map API profile fields → local profile shape used by Settings/Topbar.
  */
 function apiProfileToLocal(apiProfile, email) {
-  if (!apiProfile) return null;
+  apiProfile = apiProfile || {};
   const actMap = {
     sedentary: "Sedentary",
-    light: "Lightly active",
-    moderate: "Moderately active",
-    active: "Very active",
-    very_active: "Athlete",
+    lightly_active: "Lightly active",
+    moderately_active: "Moderately active",
+    very_active: "Very active",
+    extra_active: "Athlete",
   };
   const dietMap = {
     veg: "Vegetarian",
@@ -67,23 +68,14 @@ function apiProfileToLocal(apiProfile, email) {
   return {
     name: apiProfile.display_name || (email ? email.split("@")[0] : "Guest"),
     email: email || "",
-    age: apiProfile.dob ? Math.floor((Date.now() - new Date(apiProfile.dob)) / 31557600000) : 25,
+    age: apiProfile.age ?? DEFAULT_PROFILE.age,
     height: apiProfile.height_cm || 170,
     weight: apiProfile.weight_kg || 65,
     activity: actMap[apiProfile.activity_level] || "Moderately active",
     avatar: DEFAULT_PROFILE.avatar,
     diet: apiProfile.diet_type ? [dietMap[apiProfile.diet_type] || apiProfile.diet_type] : ["Vegetarian"],
-    goals: ["Balanced nutrition"],
-    // Raw API fields — used when saving back
-    _api: {
-      height_cm: apiProfile.height_cm,
-      weight_kg: apiProfile.weight_kg,
-      activity_level: apiProfile.activity_level,
-      diet_type: apiProfile.diet_type,
-      goal: apiProfile.goal,
-      sex: apiProfile.sex,
-      dob: apiProfile.dob,
-    },
+    goals: apiProfile.goal ? [apiProfile.goal] : DEFAULT_PROFILE.goals,
+    _api: apiProfile,
   };
 }
 
@@ -138,35 +130,56 @@ function apiLogsToLocalDiary(logs) {
 }
 
 function diaryForDate(saved, date) {
-  if (saved?.date) return saved.date === date ? saved.meals : DEFAULT_DIARY;
-
-  // Older API entries carry their date. Older guest entries only carry a clock time.
-  return Object.fromEntries(Object.entries(DEFAULT_DIARY).map(([meal, empty]) => [
-    meal,
-    saved?.[meal]?.filter((item) => item.customFood?._raw?.log_date === date) ?? empty,
-  ]));
+  return saved?.date === date ? saved.meals : DEFAULT_DIARY;
 }
 
 export function AppProvider({ children }) {
-  /* ------------------------------------------------------------------ Auth */
-  const [auth, setAuth] = useLocalStorage("nutrisense_auth", {
-    token: null,
-    refreshToken: null,
-    user: null,
-    isAuthenticated: false,
-  });
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  // Track whether initial session restore is done
-  const [sessionRestored, setSessionRestored] = useState(false);
+  const { account, login, logout, restoreFailed, retry } = useAccountSession();
+  if (account === undefined) {
+    return (
+      <div role="status" className="p-8 text-center text-ink">
+        {restoreFailed ? (
+          <>
+            <p>Could not load your account. Check your connection and try again.</p>
+            <button className="btn btn-primary mt-4" onClick={retry}>Retry</button>
+            <button className="btn btn-outline mt-4 ml-2" onClick={logout}>Sign out</button>
+          </>
+        ) : "Loading your account…"}
+      </div>
+    );
+  }
 
-  /* ---------------------------------------------------------------- Profile */
-  const [profile, setProfile] = useLocalStorage("nutrisense_profile", DEFAULT_PROFILE);
-  const [targets, setTargets] = useLocalStorage("nutrisense_targets", DEFAULT_TARGETS);
-  const [prefs, setPrefs] = useLocalStorage("nutrisense_prefs", DEFAULT_PREFS);
+  // Remount the entire UI at the identity boundary, including page-local
+  // drafts, modal state and pending requests from the previous session.
+  return (
+    <AccountData key={account?.id ?? "guest"} account={account} login={login} logout={logout}>
+      {children}
+    </AccountData>
+  );
+}
+
+function AccountData({ account, login, logout, children }) {
+  const guest = !account;
+  const auth = useMemo(() => ({
+    user: account ? { id: account.id, email: account.email } : null,
+    isAuthenticated: !!account,
+  }), [account]);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [profile, setProfile] = useGuestStorage(
+    guest, "profile", guest ? DEFAULT_PROFILE : apiProfileToLocal(account.profile, account.email)
+  );
+  const weather = useWeather(profile);
+  const [targets, setTargets] = useState(DEFAULT_TARGETS);
+  const [missingFields, setMissingFields] = useState([]);
+  const [prefs, setPrefs] = useGuestStorage(guest, "prefs", {
+    ...DEFAULT_PREFS, ...account?.profile?.preferences,
+  });
+  const [weeklyIntake, setWeeklyIntake] = useState([]);
+  const [savingPreference, setSavingPreference] = useState(false);
 
   /* ------------------------------------------------------------------ Diary — API-backed when authenticated */
   const [diaryDate, setDiaryDate] = useState(localToday);
-  const [savedDiary, setSavedDiary] = useLocalStorage("nutrisense_diary", null);
+  const [savedDiary, setSavedDiary] = useGuestStorage(guest, "diary", null);
   const diary = useMemo(() => diaryForDate(savedDiary, diaryDate), [savedDiary, diaryDate]);
   const diaryRequest = useRef(0);
   const setDiary = useCallback((update, date = localToday()) => {
@@ -175,7 +188,7 @@ export function AppProvider({ children }) {
       meals: typeof update === "function" ? update(diaryForDate(saved, date)) : update,
     }));
   }, [setSavedDiary]);
-  const [savedWater, setSavedWater] = useLocalStorage("nutrisense_water_ml", null);
+  const [savedWater, setSavedWater] = useGuestStorage(guest, "water_ml", null);
   const water = savedWater?.date === diaryDate ? savedWater.total : 0;
   const waterLogs = savedWater?.date === diaryDate ? savedWater.entries : [];
   const waterRequest = useRef(0);
@@ -190,12 +203,10 @@ export function AppProvider({ children }) {
     setSavedWater(null);
   }, [setSavedWater]);
 
-  /* --------------------------------------------------------- Local-only state */
-  const [pantry, setPantry] = useLocalStorage("nutrisense_pantry", DEFAULT_PANTRY);
+  const [pantry, setPantry] = useGuestStorage(guest, "pantry", guest ? DEFAULT_PANTRY : []);
   const [pantryDashboard, setPantryDashboard] = useState({ total_items: 0, expiring_soon: 0, expired: 0, recently_added: [] });
-  const [shopping, setShopping] = useLocalStorage("nutrisense_shopping", []);
-  const [reports, setReports] = useLocalStorage("nutrisense_reports", []);
-  const [notifications, setNotifications] = useLocalStorage("nutrisense_notifs", DEFAULT_NOTIFICATIONS);
+  const [shopping, setShopping] = useGuestStorage(guest, "shopping", []);
+  const [notifications, setNotifications] = useState(DEFAULT_NOTIFICATIONS);
   const [toasts, setToasts] = useState([]);
 
   useEffect(() => {
@@ -224,48 +235,38 @@ export function AppProvider({ children }) {
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
   }, []);
 
-  /* ------------------------------------------------ Session restore on mount */
+  // Targets belong to the signed-in profile. An incomplete profile has no
+  // calculated targets yet, so keep the defaults until Settings is saved.
   useEffect(() => {
-    // Restore token from localStorage into the in-memory store
-    if (auth.token) setAccessToken(auth.token);
-    if (auth.refreshToken) setRefreshToken(auth.refreshToken);
-
-    // If we have a session and are authenticated, try to refresh and re-fetch profile
-    const restore = async () => {
-      if (!auth.isAuthenticated) {
-        setSessionRestored(true);
-        return;
+    if (guest) return;
+    let active = true;
+    getDailyDashboard(diaryDate).then(({ targets }) => {
+      if (!active) return;
+      setMissingFields([]);
+      if (targets) setTargets(apiTargetsToLocal(targets));
+    }).catch((err) => {
+      if (!active) return;
+      if (err.status === 409) {
+        setMissingFields(err.details?.missing_fields || []);
+        setTargets(DEFAULT_TARGETS);
+      } else {
+        toast("Could not load your nutrition targets.");
       }
-      try {
-        // Try to get current user; if 401, tryRefresh is handled inside client.js
-        const me = await AuthAPI.getMe();
-        const localProfile = apiProfileToLocal(me.profile, me.email);
-        if (localProfile) setProfile(localProfile);
-      } catch {
-        // Session dead — clear everything
-        setAuth({ token: null, refreshToken: null, user: null, isAuthenticated: false });
-        clearTokens();
-      } finally {
-        setSessionRestored(true);
-      }
-    };
-    restore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    });
+    return () => { active = false; };
+  }, [guest, diaryDate, profile, toast]);
 
-  /* ------------------------------------- Listen for forced sign-out events */
   useEffect(() => {
-    const handler = () => {
-      setAuth({ token: null, refreshToken: null, user: null, isAuthenticated: false });
-      clearTokens();
-      diaryRequest.current += 1;
-      setDiary(DEFAULT_DIARY);
-      clearWater();
-    };
-    window.addEventListener("nutrilens:signout", handler);
-    return () => window.removeEventListener("nutrilens:signout", handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (guest) return;
+    let active = true;
+    getWeeklyDashboard(diaryDate).then(({ days }) => {
+      if (active) setWeeklyIntake(days.map((day) => ({
+        day: day.label || new Date(day.date + "T00:00:00").toLocaleDateString("en-US", { weekday: "short" }),
+        calories: day.kcal,
+      })));
+    }).catch(() => { if (active) setWeeklyIntake([]); });
+    return () => { active = false; };
+  }, [guest, diaryDate, savedDiary, profile]);
 
   /* --------------------------------------------- Load diary from API today */
   const loadDiaryForDate = useCallback(async (dateStr) => {
@@ -274,22 +275,18 @@ export function AppProvider({ children }) {
     try {
       const logs = await LogsAPI.getLogs(dateStr);
       if (request !== diaryRequest.current || dateStr !== localToday()) return;
-      const apiDiary = apiLogsToLocalDiary(logs);
-      setDiary((localDiary) => Object.fromEntries(Object.entries(apiDiary).map(([meal, entries]) => [
-        meal,
-        [...entries, ...(localDiary[meal] || []).filter((item) => !item._logId)],
-      ])), dateStr);
+      setDiary(apiLogsToLocalDiary(logs), dateStr);
     } catch {
-      // Keep local state on failure
+      if (request === diaryRequest.current) toast("Could not load your diary.");
     }
-  }, [auth.isAuthenticated, setDiary]);
+  }, [auth.isAuthenticated, setDiary, toast]);
 
   // Load today's diary when the session or local day changes.
   useEffect(() => {
-    if (auth.isAuthenticated && sessionRestored) {
+    if (auth.isAuthenticated) {
       loadDiaryForDate(diaryDate);
     }
-  }, [auth.isAuthenticated, sessionRestored, diaryDate, loadDiaryForDate]);
+  }, [auth.isAuthenticated, diaryDate, loadDiaryForDate]);
 
   /* -------------------------------------------- Load water from API today */
   const loadWaterForDate = useCallback(async (dateStr) => {
@@ -301,91 +298,48 @@ export function AppProvider({ children }) {
       const total = entries.reduce((sum, entry) => sum + entry.amount_ml, 0);
       setWater(() => ({ total, entries }), dateStr);
     } catch {
-      // Keep local
+      if (request === waterRequest.current) toast("Could not load your water log.");
     }
-  }, [auth.isAuthenticated, setWater]);
+  }, [auth.isAuthenticated, setWater, toast]);
 
   useEffect(() => {
-    if (auth.isAuthenticated && sessionRestored) {
+    if (auth.isAuthenticated) {
       loadWaterForDate(diaryDate);
     }
-  }, [auth.isAuthenticated, sessionRestored, diaryDate, loadWaterForDate]);
+  }, [auth.isAuthenticated, diaryDate, loadWaterForDate]);
 
   /* ------------------------------------------- Load pantry & grocery from API */
+  const pantryRequest = useRef(0);
+  const groceryRequest = useRef(0);
   const loadPantry = useCallback(async () => {
-    if (!auth.isAuthenticated) return;
+    if (guest) return;
+    const request = ++pantryRequest.current;
     try {
       const items = await PantryGroceryAPI.getPantryItems();
-      if (Array.isArray(items)) {
-        setPantry(items);
-      }
+      if (request !== pantryRequest.current) return;
+      setPantry(items);
       const dash = await PantryGroceryAPI.getPantryDashboard();
-      if (dash && typeof dash === "object") {
-        setPantryDashboard(dash);
-      }
+      if (request === pantryRequest.current) setPantryDashboard(dash);
     } catch {
-      // Keep local
+      if (request === pantryRequest.current) toast("Could not refresh your pantry.");
     }
-  }, [auth.isAuthenticated, setPantry]);
+  }, [guest, setPantry, toast]);
 
   const loadGrocery = useCallback(async () => {
-    if (!auth.isAuthenticated) return;
+    if (guest) return;
+    const request = ++groceryRequest.current;
     try {
       const items = await PantryGroceryAPI.getGroceryItems();
-      if (Array.isArray(items)) {
-        setShopping(items);
-      }
+      if (request === groceryRequest.current) setShopping(items);
     } catch {
-      // Keep local
+      if (request === groceryRequest.current) toast("Could not load your shopping list.");
     }
-  }, [auth.isAuthenticated, setShopping]);
+  }, [guest, setShopping, toast]);
 
   useEffect(() => {
-    if (auth.isAuthenticated && sessionRestored) {
-      loadPantry();
-      loadGrocery();
-    }
-  }, [auth.isAuthenticated, sessionRestored, loadPantry, loadGrocery]);
-
-  /* ------------------------------ Auth -------------------------------- */
-  const login = useCallback(
-    async (token, refreshToken, user) => {
-      setAccessToken(token);
-      setRefreshToken(refreshToken);
-      setAuth({ token, refreshToken, user, isAuthenticated: true });
-      // Fetch full profile from API
-      try {
-        const me = await AuthAPI.getMe();
-        const localProfile = apiProfileToLocal(me.profile, me.email || user?.email);
-        if (localProfile) setProfile(localProfile);
-        // Load diary + water for today
-        const today = localToday();
-        loadDiaryForDate(today);
-        loadWaterForDate(today);
-        loadPantry();
-        loadGrocery();
-      } catch {
-        if (user) {
-          setProfile((p) => ({
-            ...p,
-            email: user.email || p.email,
-            name: user.email ? user.email.split("@")[0] : p.name,
-          }));
-        }
-      }
-    },
-    [setAuth, setProfile, loadDiaryForDate, loadWaterForDate, loadPantry, loadGrocery]
-  );
-
-  const logout = useCallback(() => {
-    clearTokens();
-    diaryRequest.current += 1;
-    setAuth({ token: null, refreshToken: null, user: null, isAuthenticated: false });
-    setProfile(DEFAULT_PROFILE);
-    setDiary(DEFAULT_DIARY);
-    clearWater();
-    setToasts((t) => [...t, { id: uid("t"), message: "Signed out successfully." }]);
-  }, [setAuth, setProfile, setDiary, clearWater]);
+    loadPantry();
+    loadGrocery();
+  }, [loadPantry, loadGrocery]);
 
   /* ------------------------------- Diary ------------------------------ */
   const resolveFood = useCallback(
@@ -418,14 +372,8 @@ export function AppProvider({ children }) {
     return { perMeal, ...all };
   }, [diary, resolveFood]);
 
-  /**
-   * Add a food log entry. If authenticated, calls the API; otherwise uses localStorage.
-   * payload may contain:
-   *  - foodId (string) — ID of a known food
-   *  - customFood (object) — custom inline food data
-   *  - apiFood (object) — from /foods/<id> API response
-   * For API calls the server computes all nutritional values from the food record.
-   */
+  // Catalog items are calculated by the API. Built-in suggestions carry
+  // nutrients per serving, while manual API logs store the full totals.
   const addDiaryItem = useCallback(
     async (meal, payload, servings = 1) => {
       const date = localToday();
@@ -434,21 +382,28 @@ export function AppProvider({ children }) {
       const mealKey = meal === "snack" ? "snacks" : meal;
       const apiMeal = mealKey === "snacks" ? "snack" : mealKey;
 
-      if (auth.isAuthenticated && payload.apiFood) {
-        const food = payload.apiFood;
-        const defaultPortion = food.portions?.find((p) => p.is_default) || food.portions?.[0];
-        const portionGrams = payload.portionGrams || defaultPortion?.grams || 100;
-        const portionLabel = payload.portionLabel || defaultPortion?.label || "serving";
+      if (auth.isAuthenticated) {
+        const { apiFood, customFood, portionGrams, portionLabel, portionId } = payload;
+        const foodFields = apiFood ? {
+          food_id: apiFood.id,
+          food_name: apiFood.name_en,
+          ...(portionId ? { portion_id: portionId } : { grams: portionGrams || 100 }),
+        } : {
+          food_name: customFood.name,
+          kcal: customFood.calories * servings,
+          protein_g: customFood.protein * servings,
+          carbs_g: customFood.carbs * servings,
+          fat_g: customFood.fat * servings,
+          fibre_g: (customFood.fibre || 0) * servings,
+        };
         const { log } = await LogsAPI.createLog({
-          food_id: food.id,
-          food_name: food.name_en,
+          ...foodFields,
           meal: apiMeal,
           logged_at: nowUtcIso(),
           log_date: date,
           quantity: servings,
-          portion_label: portionLabel,
-          portion_grams: portionGrams,
-          ...(payload.portionId ? { portion_id: payload.portionId } : { grams: portionGrams }),
+          portion_label: portionLabel || customFood?.serving || "serving",
+          portion_grams: portionGrams || 100,
         });
         if (date === localToday()) {
           const [item] = apiLogsToLocalDiary([log])[mealKey];
@@ -472,26 +427,20 @@ export function AppProvider({ children }) {
 
   const removeDiaryItem = useCallback(
     async (meal, id) => {
-      // Check if this is an API log entry
-      const mealKey = meal;
-      const item = (diary[mealKey] || []).find((x) => x.id === id);
-
-      if (auth.isAuthenticated && item?._logId) {
+      if (auth.isAuthenticated) {
         try {
-          await LogsAPI.deleteLog(item._logId);
-          await loadDiaryForDate(localToday());
-          toast("Removed from diary");
-          return;
-        } catch (err) {
-          console.warn("API delete failed:", err);
+          await LogsAPI.deleteLog(id);
+          diaryRequest.current += 1;
+        } catch {
+          toast("Could not remove this diary entry.");
+          return false;
         }
       }
-
-      // Local fallback
-      setDiary((d) => ({ ...d, [mealKey]: (d[mealKey] || []).filter((x) => x.id !== id) }));
+      setDiary((d) => ({ ...d, [meal]: (d[meal] || []).filter((x) => x.id !== id) }));
       toast("Removed from diary");
+      return true;
     },
-    [auth.isAuthenticated, diary, setDiary, loadDiaryForDate, toast]
+    [auth.isAuthenticated, setDiary, toast]
   );
 
   /* ------------------------------- Water ------------------------------ */
@@ -500,12 +449,18 @@ export function AppProvider({ children }) {
       const today = localToday();
       if (auth.isAuthenticated) {
         try {
-          await WaterAPI.addWater({
+          const { water_log } = await WaterAPI.addWater({
             amount_ml: ml,
             log_date: today,
             logged_at: nowUtcIso(),
           });
-          await loadWaterForDate(today);
+          if (today === localToday()) {
+            setWater(({ entries }) => {
+              const next = [water_log, ...entries.filter((entry) => entry.id !== water_log.id)];
+              return { entries: next, total: next.reduce((sum, entry) => sum + entry.amount_ml, 0) };
+            }, today);
+            void loadWaterForDate(today);
+          }
           toast(`+${ml} ml water logged`);
         } catch (err) {
           toast("Failed to log water — please retry.");
@@ -518,7 +473,19 @@ export function AppProvider({ children }) {
     [auth.isAuthenticated, setWater, loadWaterForDate, toast]
   );
 
-  const resetWater = useCallback(() => setWater(() => ({ total: 0 })), [setWater]);
+  const resetWater = useCallback(async () => {
+    const date = localToday();
+    if (!guest) {
+      if (!window.confirm("Delete all your water entries for today?")) return;
+      try {
+        await WaterAPI.clearWaterForDate(date);
+      } catch {
+        toast("Could not reset your water log.");
+        return;
+      }
+    }
+    if (date === localToday()) clearWater();
+  }, [guest, clearWater, toast]);
 
   /* ------------------------------- Pantry ----------------------------- */
   const addIngredient = useCallback(
@@ -535,12 +502,13 @@ export function AppProvider({ children }) {
             notes: item.notes || null,
             food_id: item.food_id || null,
           });
-          setPantry((p) => [created, ...p]);
+          setPantry((p) => [created, ...p.filter((item) => item.id !== created.id)]);
           loadPantry();
           toast(`${item.name} added to pantry`);
           return;
         } catch (err) {
-          console.warn("API addIngredient failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       setPantry((p) => [...p, { id: uid("p"), tags: [norm(item.name)], ...item }]);
@@ -551,7 +519,7 @@ export function AppProvider({ children }) {
 
   const updateIngredient = useCallback(
     async (id, patch) => {
-      if (auth.isAuthenticated && typeof id === "number") {
+      if (auth.isAuthenticated) {
         try {
           const updated = await PantryGroceryAPI.updatePantryItem(id, {
             name: patch.name,
@@ -566,17 +534,18 @@ export function AppProvider({ children }) {
           loadPantry();
           return;
         } catch (err) {
-          console.warn("API updateIngredient failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       setPantry((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)));
     },
-    [auth.isAuthenticated, setPantry, loadPantry]
+    [auth.isAuthenticated, setPantry, loadPantry, toast]
   );
 
   const consumeIngredient = useCallback(
     async (id, amount = null) => {
-      if (auth.isAuthenticated && typeof id === "number") {
+      if (auth.isAuthenticated) {
         try {
           const res = await PantryGroceryAPI.consumePantryItem(id, amount);
           if (res.is_consumed) {
@@ -589,7 +558,8 @@ export function AppProvider({ children }) {
           loadPantry();
           return;
         } catch (err) {
-          console.warn("API consume failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       setPantry((p) => p.filter((x) => x.id !== id));
@@ -600,7 +570,7 @@ export function AppProvider({ children }) {
 
   const removeIngredient = useCallback(
     async (id) => {
-      if (auth.isAuthenticated && typeof id === "number") {
+      if (auth.isAuthenticated) {
         try {
           await PantryGroceryAPI.deletePantryItem(id);
           setPantry((p) => p.filter((x) => x.id !== id));
@@ -608,7 +578,8 @@ export function AppProvider({ children }) {
           toast("Ingredient removed");
           return;
         } catch (err) {
-          console.warn("API remove failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       setPantry((p) => p.filter((x) => x.id !== id));
@@ -661,11 +632,13 @@ export function AppProvider({ children }) {
             unit: parsedUnit,
             notes: source,
           });
-          setShopping((s) => [created, ...s]);
+          groceryRequest.current += 1;
+          setShopping((s) => [created, ...s.filter((item) => item.id !== created.id)]);
           toast(`${name} added to list`);
           return;
         } catch (err) {
-          console.warn("API addGroceryItem failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       setShopping((s) => {
@@ -689,11 +662,12 @@ export function AppProvider({ children }) {
             notes: source,
           }));
           const createdList = await PantryGroceryAPI.addGroceryBatch(batchPayload, source);
-          setShopping((s) => [...createdList, ...s]);
+          await loadGrocery();
           toast(createdList.length > 0 ? `${createdList.length} items added to shopping list` : "Already on your list");
           return createdList.length;
         } catch (err) {
-          console.warn("API addGroceryBatch failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       const existing = new Set(shopping.filter((x) => !x.purchased && !x.is_purchased).map((x) => norm(x.name)));
@@ -708,12 +682,12 @@ export function AppProvider({ children }) {
       toast(fresh.length > 0 ? `${fresh.length} item${fresh.length > 1 ? "s" : ""} added to shopping list` : "Already on your shopping list");
       return fresh.length;
     },
-    [auth.isAuthenticated, shopping, setShopping, toast]
+    [auth.isAuthenticated, shopping, setShopping, loadGrocery, toast]
   );
 
   const purchaseGroceryItemAndSync = useCallback(
     async (id, purchasePayload) => {
-      if (auth.isAuthenticated && typeof id === "number") {
+      if (auth.isAuthenticated) {
         const res = await PantryGroceryAPI.purchaseAndSyncToPantry(id, purchasePayload);
         await Promise.all([loadGrocery(), loadPantry()]);
         toast(`Synced ${res.pantry_item?.name || "item"} to pantry!`);
@@ -738,7 +712,7 @@ export function AppProvider({ children }) {
 
   const unpurchaseGroceryItem = useCallback(
     async (id) => {
-      if (auth.isAuthenticated && typeof id === "number") {
+      if (auth.isAuthenticated) {
         await PantryGroceryAPI.unpurchaseGroceryItem(id);
         await loadGrocery();
         toast("Item marked as unpurchased");
@@ -752,7 +726,7 @@ export function AppProvider({ children }) {
 
   const correctGroceryPurchase = useCallback(
     async (id, newQty) => {
-      if (auth.isAuthenticated && typeof id === "number") {
+      if (auth.isAuthenticated) {
         const res = await PantryGroceryAPI.correctPurchaseQuantity(id, newQty);
         await Promise.all([loadGrocery(), loadPantry()]);
         toast("Purchase quantity corrected");
@@ -762,21 +736,18 @@ export function AppProvider({ children }) {
     [auth.isAuthenticated, loadGrocery, loadPantry, toast]
   );
 
-  const toggleShoppingItem = useCallback(
-    (id) => setShopping((s) => s.map((x) => (x.id === id ? { ...x, purchased: !x.purchased, is_purchased: !x.purchased } : x))),
-    [setShopping]
-  );
-
   const removeShoppingItem = useCallback(
     async (id) => {
-      if (auth.isAuthenticated && typeof id === "number") {
+      if (auth.isAuthenticated) {
         try {
           await PantryGroceryAPI.deleteGroceryItem(id);
+          groceryRequest.current += 1;
           setShopping((s) => s.filter((x) => x.id !== id));
           toast("Item removed");
           return;
         } catch (err) {
-          console.warn("API delete grocery failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       setShopping((s) => s.filter((x) => x.id !== id));
@@ -790,11 +761,13 @@ export function AppProvider({ children }) {
       if (auth.isAuthenticated) {
         try {
           await PantryGroceryAPI.clearPurchasedGrocery();
+          groceryRequest.current += 1;
           setShopping((s) => s.filter((x) => !x.purchased && !x.is_purchased));
           toast("Cleared purchased items");
           return;
         } catch (err) {
-          console.warn("API clear purchased failed:", err);
+          toast(err?.message || "Could not save changes to your account. Please retry.");
+          return false;
         }
       }
       setShopping((s) => s.filter((x) => !x.purchased && !x.is_purchased));
@@ -803,6 +776,22 @@ export function AppProvider({ children }) {
     [auth.isAuthenticated, setShopping, toast]
   );
 
+  const savePreference = useCallback(async (key, enabled) => {
+    if (savingPreference) return;
+    setSavingPreference(true);
+    try {
+      if (!guest) {
+        const { profile } = await AuthAPI.updateMe({ preferences: { [key]: enabled } });
+        if (profile?.preferences?.[key] !== enabled) throw new Error();
+      }
+      setPrefs((current) => ({ ...current, [key]: enabled }));
+    } catch {
+      toast("Could not save your notification preference. Please retry.");
+    } finally {
+      setSavingPreference(false);
+    }
+  }, [guest, savingPreference, setPrefs, toast]);
+
   /* --------------------------- Notifications --------------------------- */
   const unreadCount = notifications.filter((n) => !n.read).length;
   const markAllRead = useCallback(
@@ -810,65 +799,33 @@ export function AppProvider({ children }) {
     [setNotifications]
   );
 
-  /* ------------------------------- Reset ------------------------------ */
   const resetApp = useCallback(() => {
-    resetAppData();
-    clearTokens();
-    window.location.reload();
-  }, []);
-
-  /* ----------------------- Profile save helper ----------------------- */
-  const saveProfileToApi = useCallback(
-    async (localProfile) => {
-      if (!auth.isAuthenticated) return;
-      const actMap = {
-        "Sedentary": "sedentary",
-        "Lightly active": "light",
-        "Moderately active": "moderate",
-        "Very active": "active",
-        "Athlete": "very_active",
-      };
-      const dietMap = {
-        "Vegetarian": "veg",
-        "Vegan": "vegan",
-        "Non-vegetarian": "nonveg",
-        "Eggetarian": "eggetarian",
-      };
-      const apiBody = {
-        height_cm: Number(localProfile.height) || undefined,
-        weight_kg: Number(localProfile.weight) || undefined,
-        activity_level: actMap[localProfile.activity] || undefined,
-        diet_type: dietMap[localProfile.diet?.[0]] || undefined,
-      };
-      try {
-        await AuthAPI.updateMe(apiBody);
-      } catch (err) {
-        console.warn("Profile API save failed:", err);
-      }
-    },
-    [auth.isAuthenticated]
-  );
+    if (guest) {
+      resetGuestData();
+      window.location.reload();
+    } else {
+      logout();
+    }
+  }, [guest, logout]);
 
   const value = {
     auth, authModalOpen, setAuthModalOpen, login, logout,
-    profile, setProfile, saveProfileToApi,
-    targets, setTargets,
-    prefs, setPrefs,
+    profile, setProfile, weeklyIntake,
+    targets, missingFields,
+    prefs, savePreference, savingPreference,
     diary, diaryDate, totals, addDiaryItem, removeDiaryItem, resolveFood,
     loadDiaryForDate,
     water, waterLogs, addWater, resetWater, loadWaterForDate,
     pantry, pantryDashboard, loadPantry, addIngredient, updateIngredient, consumeIngredient, removeIngredient,
     haveIngredient, recipeStats,
-    shopping, loadGrocery, addShoppingItem, addMissingToShopping, toggleShoppingItem, removeShoppingItem, clearPurchased,
+    shopping, loadGrocery, addShoppingItem, addMissingToShopping, removeShoppingItem, clearPurchased,
     purchaseGroceryItemAndSync, unpurchaseGroceryItem, correctGroceryPurchase,
-    reports, setReports,
     notifications, unreadCount, markAllRead,
     toasts, toast,
-    sessionRestored,
+    weather,
     resetDemo: resetApp,
     resetApp,
     apiProfileToLocal,
-    apiTargetsToLocal,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
