@@ -4,7 +4,7 @@ Flask REST API backend for the NutriLens diet-tracking app.
 
 ## Stack
 - **Flask 3** + Flask-SQLAlchemy + Flask-Migrate + Flask-JWT-Extended + Flask-CORS + Flask-Limiter
-- **MySQL 8** in production / **SQLite** for local dev & tests
+- **PostgreSQL** via Psycopg 3 (legacy MySQL also supported) / **SQLite** for local dev & tests
 - **Python 3.11+**
 
 ## Quick Start
@@ -21,9 +21,7 @@ pip install -r requirements.txt
 cp .env.example .env
 # Edit .env with your DB credentials
 
-# 4. Init database (SQLite for local dev)
-flask db init
-flask db migrate -m "Initial schema"
+# 4. Apply the existing migrations to an empty database
 flask db upgrade
 
 # 5. Seed foods
@@ -33,7 +31,28 @@ flask seed-foods
 flask run
 ```
 
-## Running with Docker (MySQL)
+## PostgreSQL and Supabase
+
+Run commands from backend with the virtual environment active. For a local
+PostgreSQL server, run `createdb nutrisense` and set
+`DATABASE_URL=postgresql:///nutrisense` in .env. For SQLite, keep the SQLite URL.
+
+For Supabase, use a new project and copy the **session pooler** URI from
+Connect into the backend DATABASE_URL. Use the actual pooler username, URL-encode
+the password and enable TLS with `?sslmode=require`. Keep credentials out of Vite
+and Git. Disable the Supabase Data API for this dedicated database if unused
+so clients cannot bypass Flask permissions. The backend uses SQL directly.
+
+Run `flask --app app db upgrade` then `flask --app app seed-foods` once.
+This creates the schema and sample catalogue only. Existing accounts, logs,
+encrypted lab values and uploaded files require separate migration. Preserve
+the original LAB_ENCRYPTION_KEY for any encrypted records.
+
+Run `python -m pytest -q` for SQLite. For PostgreSQL tests, set
+TEST_DATABASE_URL to a separate disposable database. The fixtures drop tables
+after every test. Never use a database containing real data.
+
+## Running with Docker (legacy MySQL)
 
 ```bash
 docker-compose up -d          # start MySQL
@@ -173,8 +192,9 @@ NutriLens Backend includes production configuration and a `Procfile` for deployi
    - `FLASK_ENV`: `production`
    - `SECRET_KEY`: Long random hexadecimal string
    - `JWT_SECRET_KEY`: Long random string
-   - `DATABASE_URL`: Hosted MySQL connection string (e.g., from Aiven)
-   - `DB_SSL_CA`: Path to CA certificate (if required by hosted database)
+   - `DATABASE_URL`: PostgreSQL session pooler URI with TLS
+   - `OFF_USER_AGENT`: Application name and real contact email
+   - `LAB_ENCRYPTION_KEY`: Stable base64-encoded 32-byte key
    - `CORS_ORIGINS`: Your production frontend URL (e.g. `https://nutrilens.onrender.com`)
 
 ---

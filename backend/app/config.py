@@ -3,9 +3,23 @@ from datetime import timedelta
 from sqlalchemy.pool import StaticPool
 
 
+def database_url(value):
+    if value.startswith(("postgres://", "postgresql://")):
+        return "postgresql+psycopg://" + value.split("://", 1)[1]
+    return value
+
+
+def engine_options(url):
+    if url.startswith("postgresql"):
+        return {"pool_pre_ping": True, "pool_size": 3, "max_overflow": 2}
+    if url.startswith("mysql") and os.getenv("DB_SSL_CA"):
+        return {"connect_args": {"ssl": {"ca": os.environ["DB_SSL_CA"]}}}
+    return {}
+
+
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-change-me")
-    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL", "sqlite:///nutrilens_dev.db")
+    SQLALCHEMY_DATABASE_URI = database_url(os.environ.get("DATABASE_URL", "sqlite:///nutrilens_dev.db"))
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "dev-jwt-change-me")
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(minutes=15)
@@ -30,14 +44,7 @@ class Config:
     )
     MAX_CONTENT_LENGTH = int(os.environ.get("MAX_CONTENT_LENGTH", 10 * 1024 * 1024))  # 10 MB default
 
-    # Support MySQL SSL CA path for hosted providers (e.g. Aiven)
-    _ssl_ca = os.environ.get("DB_SSL_CA")
-    if _ssl_ca:
-        SQLALCHEMY_ENGINE_OPTIONS = {
-            "connect_args": {
-                "ssl": {"ca": _ssl_ca}
-            }
-        }
+    SQLALCHEMY_ENGINE_OPTIONS = engine_options(SQLALCHEMY_DATABASE_URI)
 
 
 class DevelopmentConfig(Config):
@@ -46,11 +53,11 @@ class DevelopmentConfig(Config):
 
 class TestingConfig(Config):
     TESTING = True
-    SQLALCHEMY_DATABASE_URI = os.environ.get("TEST_DATABASE_URL", "sqlite://")
+    SQLALCHEMY_DATABASE_URI = database_url(os.environ.get("TEST_DATABASE_URL", "sqlite://"))
     SQLALCHEMY_ENGINE_OPTIONS = {
         "poolclass": StaticPool,
         "connect_args": {"check_same_thread": False},
-    }
+    } if SQLALCHEMY_DATABASE_URI.startswith("sqlite") else engine_options(SQLALCHEMY_DATABASE_URI)
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=1)
     SECRET_KEY = "test-secret-key-not-for-production"
     JWT_SECRET_KEY = "test-jwt-secret-key-not-for-production"
