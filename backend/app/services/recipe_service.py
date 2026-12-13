@@ -306,7 +306,7 @@ def get_lab_recommended_recipes(
     if not lab_results:
         return {
             "has_lab_data": False,
-            "message": "Upload and confirm your laboratory report to receive personalized recipe recommendations based on your nutritional needs.",
+            "message": "Enter your lab results to receive personalized recipe recommendations based on your nutritional needs.",
             "disclaimer": MEDICAL_SAFETY_DISCLAIMER,
             "active_insights": [],
             "recipes": [],

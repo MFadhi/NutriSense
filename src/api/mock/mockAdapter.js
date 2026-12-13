@@ -249,36 +249,6 @@ export const mockLab = {
     _mockConsent = false;
     return { consented: false };
   },
-  uploadReport: async () => ({
-    report_id: 101,
-    filename: "sample_lab_report.pdf",
-    draft: {
-      test_date: "2026-11-18",
-      extracted_parameters: [
-        {
-          parameter: "fasting_blood_glucose",
-          display_name: "Fasting Blood Glucose",
-          value: 108.0,
-          unit: "mg/dL",
-          confidence: 0.95,
-          raw_text: "Fasting Blood Glucose : 108 mg/dL",
-          needs_review: false,
-        },
-        {
-          parameter: "vitamin_d",
-          display_name: "Vitamin D (25-OH)",
-          value: 22.0,
-          unit: "ng/mL",
-          confidence: 0.88,
-          raw_text: "Vitamin D 25-OH : 22 ng/mL",
-          needs_review: false,
-        },
-      ],
-      total_extracted: 2,
-      is_draft: true,
-      requires_confirmation: true,
-    },
-  }),
   listReports: async () => [
     {
       id: 101,

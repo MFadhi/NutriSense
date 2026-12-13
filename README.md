@@ -5,7 +5,7 @@
 ![React](https://img.shields.io/badge/React-Frontend-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-Backend-000000?logo=flask&logoColor=white)
-![MySQL](https://img.shields.io/badge/MySQL-Database-4479A1?logo=mysql&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql&logoColor=white)
 ![Status](https://img.shields.io/badge/Status-In%20Development-orange)
 
 ## About the project
@@ -52,15 +52,15 @@ For example, a user can discover recipes using ingredients already in their pant
 
 | Layer | Technologies |
 | --- | --- |
-| Frontend | React, TypeScript, Vite, Tailwind CSS |
+| Frontend | React 19, Vite 7, JavaScript/JSX (with TypeScript tooling), Tailwind CSS |
 | UI and visualization | React Router, Lucide, Recharts |
-| Backend | Python, Flask, REST API |
-| Database | MySQL; SQLite for local development and testing |
-| ORM and migrations | SQLAlchemy, Flask-Migrate |
-| Authentication | JSON Web Tokens (JWT) |
+| Backend | Python 3.11+, Flask 3, REST API |
+| Database | PostgreSQL (Psycopg 3, e.g. Supabase session pooler or local PostgreSQL); SQLite for local dev/testing; legacy MySQL/PyMySQL support |
+| ORM and migrations | SQLAlchemy (with `joinedload`/`selectinload` query optimization), Flask-Migrate |
+| Authentication | JSON Web Tokens (JWT), per-account session restoration (`useAccountSession`), autofill-safe login UI |
 | Recommendations | Rule-based logic and ingredient matching |
 | Weather | Open-Meteo API |
-| Testing | pytest |
+| Testing | pytest (backend tests), Vitest (`9` frontend tests) |
 
 ## Architecture
 
@@ -68,7 +68,7 @@ For example, a user can discover recipes using ingredients already in their pant
 flowchart LR
     UI[React frontend] --> API[Flask REST API]
     API --> S[Application services]
-    S --> DB[(MySQL / SQLite)]
+    S --> DB[(PostgreSQL / SQLite)]
     S --> R[Recommendation rules]
     S --> W[Open-Meteo API]
 ```
@@ -134,7 +134,7 @@ NutriSense/
 - Node.js 22.12+ (or a newer compatible LTS release) and npm
 - Python 3.11 or newer
 - Git
-- MySQL (optional for local development if using SQLite)
+- PostgreSQL (local PostgreSQL or hosted PostgreSQL such as Supabase session pooler; optional if using SQLite for local development)
 
 ### 1. Clone the repository
 
@@ -157,7 +157,7 @@ cp .env.example .env
 
 On Windows, activate the environment with `.venv\Scripts\activate` (Command Prompt) or `.venv\Scripts\Activate.ps1` (PowerShell), and copy `.env.example` using the appropriate shell command.
 
-For local development, edit `backend/.env` and configure SQLite using `DATABASE_URL=sqlite:///nutrilens_dev.db` or supply a valid MySQL connection string. Replace the example secret values and keep the environment file out of version control.
+For local development, edit `backend/.env` and configure PostgreSQL (`DATABASE_URL=postgresql:///nutrisense` or a hosted Supabase session pooler URI with `?sslmode=require`), SQLite (`DATABASE_URL=sqlite:///nutrilens_dev.db`), or a legacy MySQL connection string. Replace the example secret values and keep the environment file out of version control.
 
 Generate a key for local lab-data encryption if using the laboratory features:
 
@@ -220,6 +220,12 @@ flask --app app run --port 5001
 
 In a second terminal at the project root, run `VITE_API_URL=http://localhost:5001/api/v1 VITE_USE_MOCK=false npm run dev`. Use two test accounts on the same browser. Save a diary entry, a notification preference and a pantry item in the first. Verify the second has its own data, then sign back into the first and reload to check the saved values.
 
+## Recent Implementation Highlights
+
+- **PostgreSQL & Supabase Support**: Configured `psycopg` 3 and SSL-enabled connection pooling (`pool_pre_ping`, `pool_size`, `max_overflow` in `backend/app/config.py`) for PostgreSQL/Supabase alongside SQLite test/dev and legacy MySQL support.
+- **Account Profiles & Autofill-Safe Auth**: Added migration `37aac7315d2e` (`display_name`, `dob`, `preferences`), isolated session restoration (`useAccountSession`), and autofill-safe login/registration forms (`AuthModal.jsx`, `Login.jsx`, `Register.jsx`) that clear state on tab switch or modal close.
+- **Meal Planner Query Optimization**: Added eager loading (`joinedload(Food.category)`, `selectinload(Food.portions)`) and per-request food-pool caching in `MealPlannerEngine` to eliminate N+1 SQL round-trips when generating weekly plans against remote PostgreSQL.
+
 ## Testing
 
 Run the backend test suite from the `backend` directory with its virtual environment active:
@@ -228,7 +234,7 @@ Run the backend test suite from the `backend` directory with its virtual environ
 pytest -v
 ```
 
-Run the frontend account tests and production build from the repository root.
+Run the frontend account/weather tests (`9 passed`) and production build from the repository root:
 
 ```bash
 npm test

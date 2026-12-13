@@ -105,7 +105,7 @@ def test_lab_recommendations_no_lab_reports(client, auth_headers):
     assert res.status_code == 200
     data = res.get_json()
     assert data["has_lab_data"] is False
-    assert "Upload and confirm" in data["message"]
+    assert "Enter your lab results" in data["message"]
     assert "disclaimer" in data
 
 

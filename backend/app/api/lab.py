@@ -1,18 +1,14 @@
 import os
-import uuid
 from datetime import datetime, timezone, date
-from flask import Blueprint, abort, request, jsonify, current_app
+from flask import Blueprint, abort, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from werkzeug.utils import secure_filename
 
 from ..extensions import db
-from ..models import User, LabConsent, LabReport, LabResult, UserProfile
+from ..models import LabConsent, LabReport, LabResult, UserProfile
 from ..services.lab_rule_engine import get_rule_engine
-from ..services.ocr_service import process_report_file
 
 lab_bp = Blueprint("lab", __name__)
 
-ALLOWED_EXTENSIONS = {"pdf", "png", "jpg", "jpeg"}
 SUPPORTED_PARAMETERS = {
     "fasting_blood_glucose",
     "hba1c",
@@ -23,10 +19,6 @@ SUPPORTED_PARAMETERS = {
     "vitamin_d",
     "vitamin_b12",
 }
-
-
-def allowed_file(filename: str) -> bool:
-    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
 def check_user_consent(user_id: int) -> bool:
@@ -86,85 +78,6 @@ def withdraw_consent():
         consent.withdrawn_at = datetime.now(timezone.utc)
         db.session.commit()
     return jsonify({"message": "Consent withdrawn successfully", "consented": False}), 200
-
-
-# ---------------------------------------------------------------------------
-# Report Upload & OCR
-# ---------------------------------------------------------------------------
-@lab_bp.route("/lab/reports/upload", methods=["POST"])
-@jwt_required()
-def upload_report():
-    user_id = int(get_jwt_identity())
-    if not check_user_consent(user_id):
-        return jsonify({
-            "error": {
-                "code": "consent_required",
-                "message": "User consent is required before uploading laboratory reports.",
-                "details": {},
-            }
-        }), 403
-
-    if "file" not in request.files:
-        return jsonify({
-            "error": {
-                "code": "missing_file",
-                "message": "No file part in the request.",
-                "details": {},
-            }
-        }), 400
-
-    file = request.files["file"]
-    if not file or file.filename == "":
-        return jsonify({
-            "error": {
-                "code": "no_selected_file",
-                "message": "No file selected for upload.",
-                "details": {},
-            }
-        }), 400
-
-    if not allowed_file(file.filename):
-        return jsonify({
-            "error": {
-                "code": "unsupported_file_type",
-                "message": "Supported formats are PDF, PNG, JPG, and JPEG.",
-                "details": {},
-            }
-        }), 400
-
-    upload_folder = current_app.config.get("UPLOAD_FOLDER", "/tmp/nutrisense_uploads")
-    os.makedirs(upload_folder, exist_ok=True)
-
-    original_name = secure_filename(file.filename)
-    unique_name = f"{user_id}_{uuid.uuid4().hex}_{original_name}"
-    save_path = os.path.join(upload_folder, unique_name)
-    file.save(save_path)
-
-    file_size = os.path.getsize(save_path)
-    mime_type = file.mimetype or ("application/pdf" if original_name.endswith(".pdf") else "image/jpeg")
-
-    # Perform OCR parsing
-    draft_data = process_report_file(save_path, mime_type)
-
-    # Create uncommitted/pending LabReport record
-    report = LabReport(
-        user_id=user_id,
-        report_date=datetime.strptime(draft_data["test_date"], "%Y-%m-%d").date() if draft_data.get("test_date") else date.today(),
-        original_filename=original_name,
-        file_path=save_path,
-        file_size=file_size,
-        mime_type=mime_type,
-        processing_status="completed",
-    )
-    db.session.add(report)
-    db.session.commit()
-
-    return jsonify({
-        "report_id": report.id,
-        "filename": original_name,
-        "draft": draft_data,
-        "message": "Report extracted as editable draft. Confirm parameters to save.",
-    }), 201
 
 
 @lab_bp.route("/lab/reports", methods=["GET"])

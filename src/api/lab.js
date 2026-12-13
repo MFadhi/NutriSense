@@ -1,4 +1,4 @@
-import { get, post, patch, del, request } from './client';
+import { get, post, patch, del } from './client';
 import { mockLab } from './mock/mockAdapter';
 
 const isMock = import.meta.env.VITE_USE_MOCK === 'true';
@@ -11,15 +11,6 @@ export const setConsent = (consented = true) =>
 
 export const withdrawConsent = () =>
   isMock ? mockLab.withdrawConsent() : del('/lab/consent');
-
-export const uploadReport = (formData) => {
-  if (isMock) return mockLab.uploadReport(formData);
-  return request('/lab/reports/upload', {
-    method: 'POST',
-    body: formData,
-    timeoutMs: 30000,
-  });
-};
 
 export const listReports = () =>
   isMock ? mockLab.listReports() : get('/lab/reports');

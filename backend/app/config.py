@@ -38,10 +38,6 @@ class Config:
 
     # Lab and Weather Phase 4
     LAB_ENCRYPTION_KEY = os.environ.get("LAB_ENCRYPTION_KEY")
-    UPLOAD_FOLDER = os.environ.get(
-        "UPLOAD_FOLDER",
-        os.path.join(os.path.dirname(os.path.dirname(__file__)), "uploads", "lab_reports"),
-    )
     MAX_CONTENT_LENGTH = int(os.environ.get("MAX_CONTENT_LENGTH", 10 * 1024 * 1024))  # 10 MB default
 
     SQLALCHEMY_ENGINE_OPTIONS = engine_options(SQLALCHEMY_DATABASE_URI)

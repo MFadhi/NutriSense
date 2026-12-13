@@ -90,19 +90,13 @@ Configured via JSON files in `app/rules/`:
 - `lab_reference_ranges.json`: Reference boundaries, standard units, alternative unit conversion factors.
 - `lab_nutrition_rules.json`: Explainable dietary recommendations mapped to Indian food database tags and categories, respecting dietary preferences (veg/vegan/nonveg) and excluding allergens.
 
-### 4. OCR Extraction
-- Modular OCR service in `app/services/ocr_service.py` using `pypdf` and `pytesseract`.
-- Install the Tesseract executable on the backend host and make it available on `PATH` for PNG and JPEG OCR. PDF extraction reads selectable text.
-- Extracted values returned as **editable drafts** with confidence scoring. Values are never saved automatically without explicit user confirmation.
-
-### 5. Weather Integration
+### 4. Weather Integration
 - Open-Meteo API integration with 30-minute database caching (`WeatherCache`).
 - Weather-aware hydration guidance with temperature/humidity adjustments.
 - Climate-tailored food recommendations (cooling, hydrating, warming foods).
 
-### 6. Phase 4 API Endpoints
+### 5. Phase 4 API Endpoints
 - `GET, POST, DELETE /api/v1/lab/consent`
-- `POST /api/v1/lab/reports/upload` (multipart/form-data)
 - `GET, DELETE /api/v1/lab/reports`, `GET /api/v1/lab/reports/<id>`
 - `GET, POST /api/v1/lab/results`
 - `GET /api/v1/lab/results/history`
@@ -238,7 +232,7 @@ NutriLens integrates `Flask-Limiter` to protect both backend resources and third
 
 ## Verification Status
 
-- **Backend Automated Tests**: All **155 unit and integration tests** run with `pytest` on an in-memory SQLite database (`sqlite://` with `StaticPool` and `check_same_thread=False`) passing cleanly in ~17 seconds (covering Phases 1–6, account profiles, meal planning, lab rules, weather, pantry/grocery sync, and recipe deductions).
+- **Backend Automated Tests**: Unit and integration tests run with `pytest` on an in-memory SQLite database (`sqlite://` with `StaticPool` and `check_same_thread=False`) passing cleanly in ~17 seconds (covering Phases 1–6, account profiles, meal planning, lab rules, weather, pantry/grocery sync, and recipe deductions).
 - **Frontend Tests & Build**: Vitest suite (`npm test`) passes **2 test files (9 tests)** covering account session isolation and weather lookups; Vite production build (`npm run build`) compiles cleanly (`dist/index.html`, `947.83 kB`).
 - **PostgreSQL Verification**: Verified migrations up to `37aac7315d2e`, auth login/me, and eager-loaded weekly meal-plan generation (`2.84s`, 10 queries) against hosted Supabase PostgreSQL (`psycopg` 3).
 - **Seed Pipeline**: Tested locally via `flask seed-foods --file seed/foods_seed.json --reset` (137 foods seeded) followed by an idempotent re-run (137 updated, 0 duplicates created).
