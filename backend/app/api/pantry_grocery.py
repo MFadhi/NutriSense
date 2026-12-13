@@ -1,5 +1,5 @@
 from datetime import datetime, timezone, date, timedelta
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, abort, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from ..extensions import db
@@ -7,6 +7,21 @@ from ..models import PantryItem, GroceryItem, PurchaseTransaction, Food
 from ..services.pantry_sync_service import sync_grocery_purchase_to_pantry, merge_quantities
 
 pantry_grocery_bp = Blueprint("pantry_grocery", __name__)
+
+
+def _validate_food_links(user_id, items):
+    """Check the whole batch before saving any items with a linked food."""
+    ids = set()
+    for item in items:
+        if not isinstance(item, dict):
+            abort(400)
+        food_id = item.get("food_id")
+        if food_id is not None:
+            if not str(food_id).isdecimal():
+                abort(400)
+            ids.add(int(food_id))
+    if ids and Food.visible_to(user_id).filter(Food.id.in_(ids)).count() != len(ids):
+        abort(404)
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +116,7 @@ def add_pantry_item():
         except ValueError:
             pass
 
+    _validate_food_links(user_id, [body])
     item = PantryItem(
         user_id=user_id,
         food_id=body.get("food_id"),
@@ -231,6 +247,7 @@ def add_grocery_item():
     except (ValueError, TypeError):
         qty = 1.0
 
+    _validate_food_links(user_id, [body])
     item = GroceryItem(
         user_id=user_id,
         food_id=body.get("food_id"),
@@ -255,6 +272,7 @@ def add_grocery_batch():
     if not isinstance(items_data, list):
         return jsonify({"error": {"code": "invalid_payload", "message": "Expected list of items."}}), 400
 
+    _validate_food_links(user_id, items_data)
     created = []
     for it in items_data:
         name = (it.get("name") or "").strip()
@@ -445,9 +463,10 @@ def correct_purchase_quantity(item_id: int):
     diff = new_qty - old_qty
 
     item.purchased_quantity = new_qty
+    pantry_item = None
     if item.pantry_item_id:
-        pantry_item = db.session.get(PantryItem, item.pantry_item_id)
-        if pantry_item and pantry_item.user_id == user_id:
+        pantry_item = PantryItem.query.filter_by(id=item.pantry_item_id, user_id=user_id).first()
+        if pantry_item:
             # Adjust pantry quantity by delta
             pantry_item.quantity = max(0.1, float(pantry_item.quantity) + diff)
             pantry_item.updated_at = datetime.now(timezone.utc)
@@ -461,5 +480,5 @@ def correct_purchase_quantity(item_id: int):
     return jsonify({
         "message": "Purchase quantity corrected successfully.",
         "grocery_item": item.to_dict(),
-        "pantry_item": pantry_item.to_dict() if (item.pantry_item_id and pantry_item) else None,
+        "pantry_item": pantry_item.to_dict() if pantry_item else None,
     }), 200

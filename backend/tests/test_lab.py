@@ -2,6 +2,7 @@ import io
 from unittest.mock import patch
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from app.extensions import db
 from app.models import LabConsent, LabReport, LabResult
 from app.services.encryption import encrypt_lab_value, decrypt_lab_value
 
@@ -117,6 +118,25 @@ def test_user_isolation(client, two_users):
     # User 2 cannot patch or delete User 1's result
     assert client.patch(f"/api/v1/lab/results/{result_id}", headers=auth2, json={"value": 15}).status_code == 404
     assert client.delete(f"/api/v1/lab/results/{result_id}", headers=auth2).status_code == 404
+
+
+def test_result_batch_can_only_link_own_reports(client, two_users):
+    owner = {"Authorization": f"Bearer {two_users['token_a']}"}
+    other = {"Authorization": f"Bearer {two_users['token_b']}"}
+    for headers in (owner, other):
+        client.post("/api/v1/lab/consent", headers=headers, json={"consented": True})
+    owner_id = client.get("/api/v1/auth/me", headers=owner).get_json()["id"]
+    report = LabReport(user_id=owner_id, original_filename="sample.pdf")
+    db.session.add(report)
+    db.session.commit()
+
+    result = {"parameter": "haemoglobin", "value": 14, "unit": "g/dL"}
+    batch = {"results": [result, {**result, "report_id": report.id}]}
+    assert client.post("/api/v1/lab/results", headers=other, json=batch).status_code == 404
+    assert client.get("/api/v1/lab/results", headers=other).get_json() == []
+    response = client.post("/api/v1/lab/results", headers=owner, json=batch)
+    assert response.status_code == 201
+    assert [entry["report_id"] for entry in response.get_json()] == [None, report.id]
 
 
 def test_results_history_and_insights(client, auth_headers):

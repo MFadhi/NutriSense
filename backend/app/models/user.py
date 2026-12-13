@@ -1,5 +1,19 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from ..extensions import db
+
+
+DEFAULT_PREFERENCES = {
+    "mealReminders": True,
+    "hydrationAlerts": True,
+    "weatherUpdates": True,
+    "weeklyReport": False,
+    "newRecipes": True,
+}
+
+
+def age_from_dob(dob):
+    today = date.today()
+    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
 
 
 class User(db.Model):
@@ -53,7 +67,10 @@ class UserProfile(db.Model):
         unique=True,
         nullable=False,
     )
-    age = db.Column(db.Integer, nullable=True)
+    display_name = db.Column(db.String(100), nullable=True)
+    dob = db.Column(db.Date, nullable=True)
+    _age = db.Column("age", db.Integer, nullable=True)
+    preferences = db.Column(db.JSON, nullable=True)
     gender = db.Column(db.String(20), nullable=True)  # male/female/other
     height_cm = db.Column(db.Numeric(5, 1), nullable=True)
     weight_kg = db.Column(db.Numeric(5, 1), nullable=True)
@@ -74,8 +91,20 @@ class UserProfile(db.Model):
 
     user = db.relationship("User", back_populates="profile")
 
+    @property
+    def age(self):
+        # Recalculate on birthdays while preserving older, age-only records.
+        return age_from_dob(self.dob) if self.dob else self._age
+
+    @age.setter
+    def age(self, value):
+        self._age = value
+
     def to_dict(self):
         return {
+            "display_name": self.display_name,
+            "dob": self.dob.isoformat() if self.dob else None,
+            "preferences": {**DEFAULT_PREFERENCES, **(self.preferences or {})},
             "age": self.age,
             "gender": self.gender,
             "height_cm": float(self.height_cm) if self.height_cm else None,

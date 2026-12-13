@@ -58,6 +58,8 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
     """
     Fetches weather with a 30-minute DB cache. Returns weather dict.
     """
+    # Nearby requests share conditions, never another caller's coordinates or label.
+    location = {"latitude": lat, "longitude": lon, "city": city or "Current Location"}
     now = datetime.now(timezone.utc)
     # Check cache within ~0.05 degrees (approx 5km) and not expired
     cached = (
@@ -71,7 +73,7 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
     )
 
     if cached:
-        return {**cached.to_dict(), "city": city or cached.city}
+        return {**cached.to_dict(), **location}
 
     # Try live fetch
     try:
@@ -88,9 +90,8 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
         # Store in cache
         expires = now + timedelta(minutes=30)
         cache_entry = WeatherCache(
-            latitude=lat,
-            longitude=lon,
-            city=city or "Current Location",
+            latitude=round(lat, 2),
+            longitude=round(lon, 2),
             temperature=temp,
             humidity=humidity,
             apparent_temperature=apparent_temp,
@@ -101,7 +102,7 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
         )
         db.session.add(cache_entry)
         db.session.commit()
-        return cache_entry.to_dict()
+        return {**cache_entry.to_dict(), **location}
 
     except Exception:
         # Fallback to expired cache if available
@@ -114,10 +115,7 @@ def get_or_fetch_weather(lat: float, lon: float, city: Optional[str] = None) -> 
             .first()
         )
         if stale:
-            d = stale.to_dict()
-            d["city"] = city or stale.city
-            d["is_stale"] = True
-            return d
+            return {**stale.to_dict(), **location, "is_stale": True}
 
         # Graceful default weather
         return {

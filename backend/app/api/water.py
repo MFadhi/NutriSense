@@ -57,9 +57,9 @@ def log_water():
     return jsonify({"water_log": entry.to_dict()}), 201
 
 
-@water_bp.route("/water", methods=["GET"])
+@water_bp.route("/water", methods=["GET", "DELETE"])
 @jwt_required()
-def get_water():
+def water_for_day():
     user_id = int(get_jwt_identity())
     date_str = request.args.get("date", "")
     if not date_str:
@@ -69,11 +69,19 @@ def get_water():
     except ValueError:
         return error_response("validation_error", "date must be in YYYY-MM-DD format.", status=422)
 
-    entries = (
-        WaterLog.query.filter_by(user_id=user_id, log_date=log_date)
-        .order_by(WaterLog.logged_at)
-        .all()
-    )
+    day_logs = WaterLog.query.filter_by(user_id=user_id, log_date=log_date)
+    if request.method == "DELETE":
+        deleted_count = day_logs.delete()
+        db.session.commit()
+        return jsonify({
+            "date": log_date.isoformat(),
+            "deleted_count": deleted_count,
+            "entries": [],
+            "total_ml": 0,
+            "glasses": 0,
+        }), 200
+
+    entries = day_logs.order_by(WaterLog.logged_at).all()
     total_ml = sum(w.amount_ml for w in entries)
     glasses = round(total_ml / 250.0, 1)
 

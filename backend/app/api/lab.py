@@ -1,7 +1,7 @@
 import os
 import uuid
 from datetime import datetime, timezone, date
-from flask import Blueprint, request, jsonify, current_app
+from flask import Blueprint, abort, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from werkzeug.utils import secure_filename
 
@@ -249,6 +249,21 @@ def create_results():
             }
         }), 400
 
+    # A linked report must belong to the same account as every new result.
+    report_ids = set()
+    for item in items:
+        if not isinstance(item, dict):
+            abort(400)
+        report_id = item.get("report_id")
+        if report_id is not None:
+            if not str(report_id).isdecimal():
+                abort(400)
+            report_ids.add(int(report_id))
+    if report_ids:
+        reports = LabReport.query.filter_by(user_id=user_id).filter(LabReport.id.in_(report_ids))
+        if reports.count() != len(report_ids):
+            abort(404)
+
     engine = get_rule_engine()
     created_list = []
 
@@ -309,9 +324,9 @@ def create_results():
             notes=item.get("notes"),
         )
         result.value = val  # setter handles AES-GCM encryption
-        db.session.add(result)
         created_list.append(result)
 
+    db.session.add_all(created_list)
     db.session.commit()
     return jsonify([r.to_dict() for r in created_list]), 201
 

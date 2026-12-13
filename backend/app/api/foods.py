@@ -112,7 +112,7 @@ def recent_foods():
         .subquery()
     )
     food_ids = [row[0] for row in db.session.query(subq.c.food_id).all()]
-    foods = Food.query.filter(Food.id.in_(food_ids)).all()
+    foods = Food.visible_to(user_id).filter(Food.id.in_(food_ids)).all()
 
     # Sort to match the order returned from the subquery
     id_order = {fid: idx for idx, fid in enumerate(food_ids)}
@@ -206,12 +206,8 @@ def food_detail(food_id):
     except Exception:
         pass
 
-    food = db.session.get(Food, food_id)
+    food = Food.visible_to(user_id).filter_by(id=food_id).first()
     if not food:
-        return error_response("not_found", "Food not found.", status=404)
-
-    # Custom food isolation: another user's custom food is 404
-    if food.owner_user_id is not None and food.owner_user_id != user_id:
         return error_response("not_found", "Food not found.", status=404)
 
     profile = _optional_user_profile()

@@ -83,6 +83,26 @@ def test_weather_api_endpoints(client):
         assert "food_suggestions" in rec_data
 
 
+def test_shared_weather_does_not_share_user_location(client, two_users):
+    first = {"Authorization": f"Bearer {two_users['token_a']}"}
+    second = {"Authorization": f"Bearer {two_users['token_b']}"}
+    url = "/api/v1/weather/recommendations"
+    sample = {"current": {"temperature_2m": 30, "relative_humidity_2m": 60}}
+    with patch("app.services.weather_service.fetch_open_meteo", return_value=sample) as fetch:
+        initial = client.get(f"{url}?lat=18.5204&lon=73.8567&city=Home", headers=first)
+        assert initial.get_json()["weather"]["city"] == "Home"
+        nearby = client.get(f"{url}?lat=18.53&lon=73.87", headers=second).get_json()["weather"]
+        assert fetch.call_count == 1
+        assert nearby["city"] == "Current Location"
+        assert (nearby["latitude"], nearby["longitude"]) == (18.53, 73.87)
+
+    with patch("app.services.weather_service.fetch_open_meteo", side_effect=TimeoutError):
+        stale = client.get(f"{url}?lat=18.60&lon=73.87", headers=second).get_json()["weather"]
+        assert stale["is_stale"] is True
+        assert stale["city"] == "Current Location"
+        assert (stale["latitude"], stale["longitude"]) == (18.60, 73.87)
+
+
 def test_weather_recommendations_without_current_conditions(client):
     with patch("app.services.weather_service.fetch_open_meteo", return_value={}):
         response = client.get("/api/v1/weather/recommendations?lat=10&lon=76")

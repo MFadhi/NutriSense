@@ -110,6 +110,50 @@ def test_water_logging_and_validation(client, user_with_profile):
     assert len(data["entries"]) == 2
 
 
+def test_clear_water_for_one_user_and_one_date(client, two_users):
+    owner = {"Authorization": f"Bearer {two_users['token_a']}"}
+    other = {"Authorization": f"Bearer {two_users['token_b']}"}
+    day, another = "2026-03-30", "2026-03-31"
+    for headers, date_str, amount in [
+        (owner, day, 250), (owner, day, 500), (other, day, 200), (owner, another, 300),
+    ]:
+        response = client.post("/api/v1/water", headers=headers,
+                               json={"log_date": date_str, "amount_ml": amount})
+        assert response.status_code == 201
+
+    url = f"/api/v1/water?date={day}"
+    assert client.delete(url).status_code == 401
+    assert client.delete("/api/v1/water", headers=owner).status_code == 422
+    assert client.delete("/api/v1/water?date=invalid", headers=owner).status_code == 422
+    assert client.delete(url, headers=owner).get_json()["deleted_count"] == 2
+    assert client.get(url, headers=owner).get_json()["total_ml"] == 0
+    assert client.get(url, headers=other).get_json()["total_ml"] == 200
+    assert client.get(f"/api/v1/water?date={another}", headers=owner).get_json()["total_ml"] == 300
+    assert client.delete(url, headers=owner).get_json()["deleted_count"] == 0
+
+
+def test_manual_log_quantity_updates_only_owners_dashboards(client, user_with_profile, auth_headers):
+    _, token = user_with_profile
+    owner = {"Authorization": f"Bearer {token}"}
+    day = "2026-03-30"
+    macros = {"kcal": 120, "protein_g": 3, "carbs_g": 18, "fat_g": 4, "fibre_g": 2}
+    payload = {"food_name": "Homemade mix", "meal": "lunch",
+               "log_date": day, "quantity": 1, **macros}
+    assert client.post("/api/v1/logs", headers=auth_headers, json=payload).status_code == 201
+    log = client.post("/api/v1/logs", headers=owner, json=payload).get_json()["log"]
+    assert log["food_id"] is None
+    updated = client.patch(f"/api/v1/logs/{log['id']}", headers=owner, json={"quantity": 1.5})
+    expected = {key: val * 1.5 for key, val in macros.items()}
+    assert {key: updated.get_json()["log"][key] for key in macros} == expected
+
+    daily = client.get(f"/api/v1/dashboard/daily?date={day}", headers=owner).get_json()
+    weekly = client.get(f"/api/v1/dashboard/weekly?end={day}&days=1", headers=owner).get_json()
+    assert daily["consumed"] == expected
+    assert {key: weekly["days"][0][key] for key in macros} == expected
+    other = client.get(f"/api/v1/logs?date={day}", headers=auth_headers).get_json()
+    assert other["day_totals"] == macros
+
+
 def test_water_delete_isolation(client, user_with_profile, app):
     user1, token1 = user_with_profile
 

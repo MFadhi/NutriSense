@@ -35,6 +35,36 @@ def user2(client):
     return user, token
 
 
+def test_custom_food_references_require_ownership(client, user1, user2):
+    owner, token = user1
+    mine = {"Authorization": f"Bearer {token}"}
+    other = {"Authorization": f"Bearer {user2[1]}"}
+    food = Food(
+        name_en="Private mix", source="user", owner_user_id=owner.id, is_sample=False,
+        kcal_per_100g=200, fat_per_100g=10, carbs_per_100g=24, protein_per_100g=4,
+    )
+    db.session.add(food)
+    db.session.commit()
+
+    item = {"name": "Mix", "food_id": food.id}
+    log = {"food_id": food.id, "meal": "lunch", "log_date": "2026-12-13"}
+    for path, payload in [
+        ("logs", log),
+        ("pantry", item),
+        ("grocery", item),
+        ("grocery/batch", {"items": [{"name": "Rice"}, item]}),
+    ]:
+        url = f"/api/v1/{path}"
+        assert client.post(url, headers=other, json=payload).status_code == 404
+        assert client.post(url, headers=mine, json=payload).status_code == 201
+
+    assert client.get("/api/v1/grocery", headers=other).get_json() == []
+    assert client.get("/api/v1/pantry", headers=other).get_json() == []
+    assert client.get("/api/v1/foods/recent", headers=other).get_json()["foods"] == []
+    recent = client.get("/api/v1/foods/recent", headers=mine).get_json()["foods"]
+    assert [entry["id"] for entry in recent] == [food.id]
+
+
 def test_custom_food_crud(client, user1, user2):
     u1, token1 = user1
     u2, token2 = user2

@@ -1,4 +1,5 @@
 import re
+from datetime import date
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import (
     create_access_token,
@@ -7,7 +8,7 @@ from flask_jwt_extended import (
     get_jwt_identity,
 )
 from ..extensions import db
-from ..models.user import User, UserProfile
+from ..models.user import DEFAULT_PREFERENCES, User, UserProfile, age_from_dob
 from ..errors import error_response
 
 auth_bp = Blueprint("auth", __name__)
@@ -34,6 +35,18 @@ def _validate_password(password):
     return password and len(password) >= MIN_PASSWORD_LEN
 
 
+def _validate_profile_choices(data):
+    name = data.get("display_name")
+    if name is not None:
+        if not isinstance(name, str) or len(name.strip()) > 100:
+            return "display_name must be a string of at most 100 characters."
+        data["display_name"] = name.strip() or None
+
+    diet = data.get("diet_type")
+    if diet is not None and (not isinstance(diet, str) or diet not in VALID_DIET_TYPES):
+        return f"diet_type must be one of {sorted(VALID_DIET_TYPES)}."
+
+
 # ---------------------------------------------------------------------------
 # POST /register
 # ---------------------------------------------------------------------------
@@ -54,6 +67,10 @@ def register():
             status=422,
         )
 
+    error = _validate_profile_choices(data)
+    if error:
+        return error_response("validation_error", error, status=422)
+
     if User.query.filter_by(email=email).first():
         return error_response(
             "conflict", "An account with that email already exists.", status=409
@@ -61,7 +78,10 @@ def register():
 
     user = User(email=email)
     user.set_password(password)
-    profile = UserProfile(user=user, allergies=[], diet_type=None)
+    profile = UserProfile(
+        user=user, allergies=[], diet_type=data.get("diet_type"),
+        display_name=data.get("display_name"),
+    )
     db.session.add(user)
     db.session.add(profile)
     db.session.commit()
@@ -133,25 +153,48 @@ def update_me():
         return error_response("not_found", "User not found.", status=404)
 
     data = request.get_json(silent=True) or {}
-    profile = user.profile
+    if not isinstance(data, dict):
+        return error_response("validation_error", "Expected a profile object.", status=422)
+    error = _validate_profile_choices(data)
+    if error:
+        return error_response("validation_error", error, status=422)
+
+    if "preferences" in data:
+        prefs = data["preferences"]
+        if not isinstance(prefs, dict) or any(
+            key not in DEFAULT_PREFERENCES or not isinstance(value, bool)
+            for key, value in prefs.items()
+        ):
+            return error_response(
+                "validation_error", "Use only supported notification names with boolean values.",
+                status=422,
+            )
+
+    if data.get("dob") is not None:
+        try:
+            birth_date = date.fromisoformat(data["dob"])
+            if birth_date.isoformat() != data["dob"]:
+                raise ValueError
+        except (TypeError, ValueError):
+            return error_response("validation_error", "dob must be YYYY-MM-DD.", status=422)
+        data["dob"] = birth_date
+        data["age"] = age_from_dob(birth_date)
+    # Serialize partial preference writes from multiple sessions on PostgreSQL.
+    profile = UserProfile.query.filter_by(user_id=user.id).with_for_update().first()
     if not profile:
-        profile = UserProfile(user_id=user.id, allergies=[])
+        profile = UserProfile(user=user, allergies=[])
         db.session.add(profile)
+
+    if "preferences" in data:
+        data["preferences"] = {**(profile.preferences or {}), **data["preferences"]}
+
+    if "age" in data and "dob" not in data and data["age"] != profile.age:
+        # A changed age from a legacy client supersedes the previous birth date.
+        data["dob"] = None
 
     # Map friendly client aliases
     if "sex" in data and "gender" not in data:
         data["gender"] = data["sex"]
-
-    if "dob" in data and ("age" not in data or data["age"] is None) and data["dob"]:
-        try:
-            from datetime import date, datetime
-            birth_date = datetime.strptime(str(data["dob"])[:10], "%Y-%m-%d").date()
-            today = date.today()
-            age_calc = today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
-            if 0 <= age_calc <= 150:
-                data["age"] = age_calc
-        except Exception:
-            pass
 
     act_aliases = {
         "sedentary": "sedentary",
@@ -167,6 +210,7 @@ def update_me():
         data["activity_level"] = act_aliases[data["activity_level"]]
 
     allowed = {
+        "dob", "preferences", "display_name",
         "diet_type", "allergies", "age", "gender",
         "height_cm", "weight_kg", "activity_level", "goal",
     }
@@ -177,10 +221,6 @@ def update_me():
             continue
         value = data[field]
 
-        if field == "diet_type" and value is not None:
-            if value not in VALID_DIET_TYPES:
-                errors.append(f"diet_type must be one of {sorted(VALID_DIET_TYPES)}.")
-                continue
         if field == "gender" and value is not None:
             if value not in VALID_GENDERS:
                 errors.append(f"gender must be one of {sorted(VALID_GENDERS)}.")
@@ -192,7 +232,7 @@ def update_me():
                 )
                 continue
         if field == "age" and value is not None:
-            if not isinstance(value, int) or value < 0 or value > 150:
+            if type(value) is not int or value < 0 or value > 150:
                 errors.append("age must be an integer between 0 and 150.")
                 continue
         if field in ("height_cm", "weight_kg") and value is not None:
@@ -212,6 +252,7 @@ def update_me():
         setattr(profile, field, value)
 
     if errors:
+        db.session.rollback()
         return error_response("validation_error", "; ".join(errors), status=422)
 
     db.session.commit()

@@ -72,7 +72,9 @@ def create_log():
     food = None
     portion = None
     if food_id:
-        food = db.session.get(Food, int(food_id))
+        if not str(food_id).isdecimal():
+            return error_response("validation_error", "Invalid food_id.", status=422)
+        food = Food.visible_to(user_id).filter_by(id=int(food_id)).first()
         if not food:
             return error_response("not_found", "Food not found.", status=404)
         food_name = food_name or food.name_en

@@ -87,6 +87,13 @@ class Food(db.Model):
     logs = db.relationship("FoodLog", back_populates="food")
     owner = db.relationship("User", backref=db.backref("custom_foods", cascade="all, delete-orphan"))
 
+    @classmethod
+    def visible_to(cls, user_id):
+        """Shared catalogue plus the signed-in user's own custom foods."""
+        return cls.query.filter(
+            (cls.owner_user_id.is_(None)) | (cls.owner_user_id == user_id)
+        )
+
     def default_portion(self):
         for p in self.portions:
             if p.is_default:
